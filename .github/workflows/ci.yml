@@ -154,6 +154,50 @@ jobs:
         working-directory: src/services/ws-gateway
         run: go vet ./...
 
+  test-maintenance:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runner and test dependencies
+        working-directory: src/services/maintenance
+        run: python -m pip install . pytest
+      - name: Run tests
+        working-directory: src/services/maintenance
+        run: python -m pytest -q
+
+  test-maintenance-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated test runner and backend probe images
+        shell: bash
+        run: |
+          docker build -t telemax-maintenance-test:local src/services/maintenance/tests/integration
+          for service in identity communication file-orchestrator api-gateway; do
+            docker build -t "telemax-maintenance-probe/$service:local" "src/services/$service"
+          done
+      - name: Verify real backup and restore with disposable Docker projects
+        shell: bash
+        run: |
+          workspace="tmmaintenance-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$workspace"
+          source_path=$(docker volume inspect --format '{{.Mountpoint}}' "$workspace")
+          trap 'docker volume rm "$workspace"' EXIT
+          docker run --rm \
+            --mount "type=bind,source=$PWD/src/services/maintenance,target=/code,readonly" \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=volume,source=$workspace,target=$source_path" \
+            --env TELEMAX_DOCKER_TESTS=1 --env TELEMAX_APP_TESTS=1 \
+            --env "TELEMAX_TEST_ROOT=$source_path" \
+            telemax-maintenance-test:local -q -p no:cacheprovider tests/integration
+
   deploy:
     # Only after every check passes, and only for a dev -> main merge — not
     # a direct push to main, not a push to dev, not a PR run. GitHub's
@@ -170,6 +214,8 @@ jobs:
       - test-api-gateway
       - test-administration
       - test-ws-gateway
+      - test-maintenance
+      - test-maintenance-docker
     if: >-
       github.ref == 'refs/heads/main' &&
       github.event_name == 'push' &&

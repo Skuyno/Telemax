@@ -1,0 +1,23 @@
+[project]
+name = "telemax-maintenance"
+version = "0.1.0"
+description = "Host-side operation runner for Telemax maintenance"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+telemax-maintenance = "telemax_maintenance.cli:main"
+
+[tool.poetry]
+packages = [{ include = "telemax_maintenance" }]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
