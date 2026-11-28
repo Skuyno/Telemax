@@ -13,6 +13,7 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      viewport: 'width=device-width, initial-scale=1, interactive-widget=resizes-content',
       link: [
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
@@ -26,9 +27,9 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     public: {
-      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000',
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost/api',
       // С путём /ws: ws-gateway слушает только его, корень отвечает 404.
-      wsBase: process.env.NUXT_PUBLIC_WS_BASE || 'ws://localhost:4333/ws',
+      wsBase: process.env.NUXT_PUBLIC_WS_BASE || 'ws://localhost/ws',
     },
   },
 })

@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import type { Message, PendingUpload } from '~/types/chat'
 
-const props = defineProps<{ chatId: string; editing: Message | null; busy?: boolean }>()
+const props = defineProps<{
+  chatId: string
+  editing: Message | null
+  replyTo?: { id: string; authorName: string; body: string } | null
+  busy?: boolean
+}>()
 
 const emit = defineEmits<{
   submit: [string, string[]]
   cancelEdit: []
+  cancelReply: []
   typing: []
 }>()
 
@@ -42,6 +48,8 @@ function focus() {
 defineExpose({ reset, focus })
 
 function onEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (window.matchMedia('(pointer: coarse)').matches) return
   event.preventDefault()
   if (event.ctrlKey || event.metaKey || event.shiftKey) insertNewline()
   else onSubmit()
@@ -85,6 +93,13 @@ watch(
 )
 
 watch(
+  () => props.replyTo?.id,
+  (id) => {
+    if (id) focus()
+  },
+)
+
+watch(
   () => props.chatId,
   () => reset(),
 )
@@ -102,7 +117,7 @@ function onFilesChosen(event: Event) {
 
   for (const file of files) {
     const upload: PendingUpload = {
-      key: crypto.randomUUID(),
+      key: randomId(),
       name: file.name,
       size: file.size,
       progress: 0,
@@ -125,6 +140,17 @@ function onFilesChosen(event: Event) {
   }
 }
 
+function isWaiting(upload: PendingUpload): boolean {
+  return !upload.error && !upload.fileId && upload.progress === 0
+}
+
+function statusLabel(upload: PendingUpload): string {
+  if (upload.error) return upload.error
+  if (upload.fileId) return 'готово'
+  if (upload.progress === 0) return 'готовим…'
+  return `${Math.round(upload.progress * 100)}%`
+}
+
 function removeUpload(key: string) {
   uploads.value = uploads.value.filter((item) => item.key !== key)
 }
@@ -132,6 +158,11 @@ function removeUpload(key: string) {
 function onCancelEdit() {
   draft.value = ''
   emit('cancelEdit')
+}
+
+function onEscape() {
+  if (props.editing) onCancelEdit()
+  else if (props.replyTo) emit('cancelReply')
 }
 </script>
 
@@ -154,17 +185,36 @@ function onCancelEdit() {
       </button>
     </div>
 
+    <div v-else-if="replyTo" class="editing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z" />
+      </svg>
+      <span class="editing__text">
+        <span class="editing__label">Ответ: {{ replyTo.authorName }}</span>
+        <span class="editing__body">{{ replyTo.body }}</span>
+      </span>
+      <button
+        type="button"
+        class="chip__remove"
+        aria-label="Отменить ответ"
+        @click="emit('cancelReply')"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M18 6 6 18" />
+          <path d="M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
     <div v-if="uploads.length" class="uploads">
       <div
         v-for="upload in uploads"
         :key="upload.key"
         class="chip"
-        :class="{ 'is-error': upload.error }"
+        :class="{ 'is-error': upload.error, 'is-waiting': isWaiting(upload) }"
       >
         <span class="chip__name">{{ upload.name }}</span>
-        <span class="chip__status">
-          {{ upload.error || (upload.fileId ? 'готово' : `${Math.round(upload.progress * 100)}%`) }}
-        </span>
+        <span class="chip__status">{{ statusLabel(upload) }}</span>
         <span
           v-if="!upload.fileId && !upload.error"
           class="chip__bar"
@@ -203,11 +253,12 @@ function onCancelEdit() {
         v-model="draft"
         class="input"
         rows="1"
+        enterkeyhint="enter"
         :placeholder="editing ? 'Новый текст сообщения' : 'Сообщение'"
         aria-label="Сообщение"
         @input="emit('typing')"
         @keydown.enter="onEnter"
-        @keydown.esc="onCancelEdit"
+        @keydown.esc="onEscape"
       />
 
       <button
@@ -269,6 +320,11 @@ function onCancelEdit() {
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--color-text);
+  scrollbar-width: none;
+}
+
+.input::-webkit-scrollbar {
+  display: none;
 }
 
 .input::placeholder {
@@ -413,6 +469,33 @@ function onCancelEdit() {
   background: var(--color-ground);
   border: 1px solid var(--chat-line);
   border-radius: var(--chat-radius);
+}
+
+.chip.is-waiting {
+  background: linear-gradient(
+    90deg,
+    var(--color-ground) 25%,
+    rgba(230, 236, 255, 0.12) 50%,
+    var(--color-ground) 75%
+  );
+  background-size: 300% 100%;
+  animation: chip-shimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes chip-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+
+  to {
+    background-position: -150% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip.is-waiting {
+    animation: none;
+  }
 }
 
 .chip.is-error {

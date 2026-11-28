@@ -1,10 +1,19 @@
 import { defineStore } from 'pinia'
-import type { Chat, Message, UserSearchResult } from '~/types/chat'
+import type { Chat, ChatProfile, Message, PinnedMessage, UserSearchResult } from '~/types/chat'
 
 const TYPING_TTL_MS = 4000
+const ACTIVE_CHAT_KEY = 'telemax.active-chat'
 
 function lastActivity(chat: Chat): string {
   return chat.lastMessage?.createdAt ?? ''
+}
+
+function compareChats(a: Chat, b: Chat): number {
+  const aPinned = a.pinnedRank !== undefined
+  const bPinned = b.pinnedRank !== undefined
+  if (aPinned !== bPinned) return aPinned ? -1 : 1
+  if (aPinned && bPinned) return a.pinnedRank! - b.pinnedRank!
+  return lastActivity(b).localeCompare(lastActivity(a))
 }
 
 export const useChatStore = defineStore('chat', {
@@ -15,7 +24,7 @@ export const useChatStore = defineStore('chat', {
     hasMoreByChatId: {} as Record<string, boolean>,
     activeChatId: null as string | null,
     search: '',
-    isLoadingChats: false,
+    isLoadingChats: true,
     chatsError: '',
     /** Люди из POST /users/search по текущей строке поиска. */
     userResults: [] as UserSearchResult[],
@@ -23,8 +32,11 @@ export const useChatStore = defineStore('chat', {
     /** Растёт при «Новый чат» — сайдбар по нему ставит фокус в поиск. */
     searchFocusTick: 0,
     onlineByUserId: {} as Record<string, boolean>,
+    profileByUserId: {} as Record<string, ChatProfile>,
     typingUntilByChatId: {} as Record<string, number>,
+    typingUserIdByChatId: {} as Record<string, string>,
     peerReadMessageIdByChatId: {} as Record<string, string>,
+    pinnedByChatId: {} as Record<string, PinnedMessage[]>,
     now: Date.now(),
   }),
 
@@ -62,7 +74,15 @@ export const useChatStore = defineStore('chat', {
   actions: {
     /** Бэкенд отдаёт чаты без сортировки — сверху те, где писали последними. */
     setChats(chats: Chat[]) {
-      this.chats = [...chats].sort((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+      this.chats = [...chats].sort(compareChats)
+    },
+
+    setPinned(chatId: string, pinned: boolean) {
+      const chat = this.chats.find((item) => item.id === chatId)
+      if (!chat) return
+      const ranks = this.chats.flatMap((item) => (item.pinnedRank === undefined ? [] : [item.pinnedRank]))
+      chat.pinnedRank = pinned ? Math.min(0, ...ranks) - 1 : undefined
+      this.setChats(this.chats)
     },
 
     setMessages(chatId: string, messages: Message[], hasMore: boolean) {
@@ -81,6 +101,20 @@ export const useChatStore = defineStore('chat', {
 
     setActiveChat(chatId: string | null) {
       this.activeChatId = chatId
+      if (import.meta.client) {
+        if (chatId) localStorage.setItem(ACTIVE_CHAT_KEY, chatId)
+        else localStorage.removeItem(ACTIVE_CHAT_KEY)
+      }
+    },
+
+    hasSavedChat(): boolean {
+      return import.meta.client && Boolean(localStorage.getItem(ACTIVE_CHAT_KEY))
+    },
+
+    restoreActiveChat() {
+      if (!import.meta.client || this.activeChatId) return
+      const saved = localStorage.getItem(ACTIVE_CHAT_KEY)
+      if (saved && this.chats.some((chat) => chat.id === saved)) this.activeChatId = saved
     },
 
     requestSearchFocus() {
@@ -91,13 +125,19 @@ export const useChatStore = defineStore('chat', {
       this.onlineByUserId[userId] = online
     },
 
-    markTyping(chatId: string) {
+    markTyping(chatId: string, userId?: string) {
       this.typingUntilByChatId[chatId] = Date.now() + TYPING_TTL_MS
+      if (userId) this.typingUserIdByChatId[chatId] = userId
       this.now = Date.now()
     },
 
     stopTyping(chatId: string) {
       delete this.typingUntilByChatId[chatId]
+      delete this.typingUserIdByChatId[chatId]
+    },
+
+    setProfiles(profiles: ChatProfile[]) {
+      for (const profile of profiles) this.profileByUserId[profile.id] = profile
     },
 
     setPeerRead(chatId: string, messageId: string) {
@@ -114,7 +154,7 @@ export const useChatStore = defineStore('chat', {
       this.chats = this.chats.filter((item) => item.id !== chatId)
       delete this.messagesByChatId[chatId]
       delete this.hasMoreByChatId[chatId]
-      if (this.activeChatId === chatId) this.activeChatId = null
+      if (this.activeChatId === chatId) this.setActiveChat(null)
     },
 
     clearUnread(chatId: string) {
@@ -133,6 +173,14 @@ export const useChatStore = defineStore('chat', {
       if (existing) {
         if (message.attachmentIds.length && !existing.attachmentIds.length) {
           this.patchMessage(message.chatId, message.id, { attachmentIds: message.attachmentIds })
+        }
+        if (message.replyToId && !existing.replyToId) {
+          this.patchMessage(message.chatId, message.id, { replyToId: message.replyToId })
+        }
+        if (message.forwardedFromSenderId && !existing.forwardedFromSenderId) {
+          this.patchMessage(message.chatId, message.id, {
+            forwardedFromSenderId: message.forwardedFromSenderId,
+          })
         }
         return
       }
@@ -153,7 +201,18 @@ export const useChatStore = defineStore('chat', {
       }
     },
 
+    setPinnedMessages(chatId: string, pinned: PinnedMessage[]) {
+      this.pinnedByChatId[chatId] = pinned
+    },
+
     patchMessage(chatId: string, messageId: string, patch: Partial<Message>) {
+      const pinned = this.pinnedByChatId[chatId]
+      if (pinned?.some((item) => item.id === messageId)) {
+        this.pinnedByChatId[chatId] = pinned
+          .map((item) => (item.id === messageId ? { ...item, ...patch } : item))
+          .filter((item) => !item.isDeleted)
+      }
+
       const list = this.messagesByChatId[chatId]
       if (!list) return
       const index = list.findIndex((item) => item.id === messageId)

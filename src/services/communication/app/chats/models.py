@@ -62,6 +62,28 @@ class Message(Base):
     client_msg_id: Mapped[UUID | None]
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_deleted: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # Both set only on a forwarded message's own copy, never on the
+    # original. forwarded_from_sender_id is a snapshot (not derived via a
+    # join) so attribution survives the original being edited or deleted.
+    forwarded_from_message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id")
+    )
+    forwarded_from_sender_id: Mapped[UUID | None]
+    # Set when this message is a reply to another one in the *same* chat
+    # (unlike forwarded_from_message_id, which always crosses chats). Kept
+    # as a live reference, not a snapshot — if the replied-to message is
+    # later edited, the reply preview should reflect that; if it's deleted,
+    # `is_deleted` on the referenced row still tells readers so.
+    reply_to_message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id"))
+    # "text" (default, a normal user message) or "service" (server-authored,
+    # e.g. "message pinned" — see app/pins/service.py). service_action/
+    # service_target_message_id are only set on a service message; sender_id
+    # on one is whoever triggered the action, not a real author.
+    kind: Mapped[str] = mapped_column(String(16), default="text", server_default="text")
+    service_action: Mapped[str | None] = mapped_column(String(32))
+    service_target_message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -117,3 +139,26 @@ class GroupChat(Base):
 
     chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id"), primary_key=True)
     title: Mapped[str] = mapped_column(String(128))
+    # Same convention as users.avatar_url in identity: a same-origin
+    # `/chats/{id}/avatar?v=...` route, not a direct SeaweedFS URL — the
+    # `v` cache-busting suffix is what lets the frontend cache it long-term
+    # while still invalidating on re-upload (the storage key is fixed per
+    # chat, so a re-upload replaces the blob in place).
+    avatar_url: Mapped[str | None] = mapped_column(String(512))
+
+
+class NotificationsChat(Base):
+    """Notifications-chat subtype data: one per-user chat, system-authored only.
+
+    `type="notifications"` on Chat. Unlike DirectChat (keyed by an ordered
+    pair) this is keyed by a single user — each user gets their own private
+    copy, not a chat shared between several users, so a future targeted
+    broadcast (a subset of users, not everyone) needs no schema change.
+    `user_id` is unique: get-or-create relies on this the same way
+    DirectChat's (user_lo, user_hi) uniqueness backs its own get-or-create.
+    """
+
+    __tablename__ = "notifications_chats"
+
+    chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id"), unique=True)
+    user_id: Mapped[UUID] = mapped_column(primary_key=True, unique=True)

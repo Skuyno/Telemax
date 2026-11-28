@@ -3,12 +3,14 @@ import type { UserSearchResult } from '~/types/chat'
 
 const chatStore = useChatStore()
 const auth = useAuthStore()
-const { searchUsers, openChatWith, openSavedChat } = useChats()
+const { searchUsers, openChatWith, openSavedChat, pinChat } = useChats()
 
 const myName = computed(() => auth.user?.displayName ?? auth.user?.username ?? '')
 const myInitials = computed(() => (myName.value ? toInitials(myName.value) : ''))
 
-const emit = defineEmits<{ select: [string] }>()
+const props = defineProps<{ compact?: boolean }>()
+
+const emit = defineEmits<{ select: [string]; expand: [] }>()
 
 const searchInput = ref<HTMLInputElement | null>(null)
 const openingUserId = ref<string | null>(null)
@@ -62,8 +64,27 @@ watch(
 
 watch(
   () => chatStore.searchFocusTick,
-  () => searchInput.value?.focus(),
+  async () => {
+    if (props.compact) {
+      emit('expand')
+      await nextTick()
+    }
+    searchInput.value?.focus()
+  },
 )
+
+watch(
+  () => props.compact,
+  (compact) => {
+    if (compact) chatStore.setSearch('')
+  },
+)
+
+async function onExpandSearch() {
+  emit('expand')
+  await nextTick()
+  searchInput.value?.focus()
+}
 
 const menuOpen = ref(false)
 const groupOpen = ref(false)
@@ -96,19 +117,78 @@ watch(menuOpen, (open) => {
   }
 })
 
+const CHAT_MENU_WIDTH = 220
+const CHAT_MENU_HEIGHT = 60
+
+const chatMenu = ref<{ chatId: string; x: number; y: number } | null>(null)
+const chatMenuRoot = ref<HTMLElement | null>(null)
+
+const chatMenuChat = computed(() =>
+  chatMenu.value ? (chatStore.chats.find((chat) => chat.id === chatMenu.value!.chatId) ?? null) : null,
+)
+
+function onChatMenu(chatId: string, x: number, y: number) {
+  menuOpen.value = false
+  chatMenu.value = {
+    chatId,
+    x: Math.max(8, Math.min(x, window.innerWidth - CHAT_MENU_WIDTH - 8)),
+    y: Math.max(8, Math.min(y, window.innerHeight - CHAT_MENU_HEIGHT - 8)),
+  }
+}
+
+function closeChatMenu() {
+  chatMenu.value = null
+}
+
+function onChatMenuPointerDown(event: PointerEvent) {
+  if (!chatMenuRoot.value?.contains(event.target as Node)) closeChatMenu()
+}
+
+function onChatMenuKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeChatMenu()
+}
+
+watch(chatMenu, (menu, previous) => {
+  if (menu && !previous) {
+    window.addEventListener('pointerdown', onChatMenuPointerDown)
+    window.addEventListener('keydown', onChatMenuKeydown)
+    window.addEventListener('resize', closeChatMenu)
+  } else if (!menu) {
+    window.removeEventListener('pointerdown', onChatMenuPointerDown)
+    window.removeEventListener('keydown', onChatMenuKeydown)
+    window.removeEventListener('resize', closeChatMenu)
+  }
+})
+
+async function onTogglePin() {
+  const chat = chatMenuChat.value
+  closeChatMenu()
+  if (!chat) return
+  openError.value = ''
+  try {
+    await pinChat(chat.id, chat.pinnedRank === undefined)
+  } catch (e) {
+    openError.value = extractApiErrorMessage(e, 'Не удалось закрепить чат')
+  }
+}
+
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   window.removeEventListener('pointerdown', onDocumentPointerDown)
   window.removeEventListener('keydown', onDocumentKeydown)
+  window.removeEventListener('pointerdown', onChatMenuPointerDown)
+  window.removeEventListener('keydown', onChatMenuKeydown)
+  window.removeEventListener('resize', closeChatMenu)
 })
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ 'is-compact': compact }">
     <header class="sidebar__head">
-      <span class="sidebar__logo">Телемакс</span>
+      <span v-if="!compact" class="sidebar__logo">Телемакс</span>
       <div class="sidebar__actions">
         <button
+          v-if="!compact"
           type="button"
           class="sidebar__icon-btn is-saved"
           aria-label="Избранное"
@@ -180,7 +260,20 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="sidebar__panel">
-      <label class="sidebar__search">
+      <button
+        v-if="compact"
+        type="button"
+        class="sidebar__icon-btn sidebar__search-btn"
+        aria-label="Поиск по @username"
+        title="Поиск"
+        @click="onExpandSearch"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+      </button>
+      <label v-else class="sidebar__search">
         <svg
           class="sidebar__search-icon"
           viewBox="0 0 24 24"
@@ -211,10 +304,12 @@ onBeforeUnmount(() => {
         :key="chat.id"
         :chat="chat"
         :active="chat.id === chatStore.activeChatId"
+        :compact="compact"
         @select="onSelect(chat.id)"
+        @menu="(x, y) => onChatMenu(chat.id, x, y)"
       />
 
-      <template v-if="isSearching">
+      <template v-if="!compact && isSearching">
         <p class="sidebar__section">Люди</p>
 
         <ChatUserItem
@@ -232,28 +327,47 @@ onBeforeUnmount(() => {
         </p>
       </template>
 
-      <template v-else>
+      <template v-else-if="!compact">
         <p v-if="openError" class="sidebar__empty is-error">{{ openError }}</p>
         <p v-else-if="chatStore.chatsError" class="sidebar__empty is-error">
           {{ chatStore.chatsError }}
         </p>
-        <p v-else-if="chatStore.isLoadingChats && !chatStore.chats.length" class="sidebar__empty">
-          Загрузка…
-        </p>
+        <ChatSkeletonList v-else-if="chatStore.isLoadingChats && !chatStore.chats.length" />
         <p v-else-if="!chatStore.chats.length" class="sidebar__empty">
           Чатов пока нет. Найдите собеседника по @username.
         </p>
       </template>
     </div>
 
-    <footer v-if="myName" class="sidebar__me">
+    <footer v-if="myName" class="sidebar__me" :title="compact ? myName : undefined">
       <span class="sidebar__me-avatar">
         <UserAvatar :url="auth.user?.avatarUrl" :initials="myInitials" />
       </span>
-      <span class="sidebar__me-name">{{ myName }}</span>
+      <span v-if="!compact" class="sidebar__me-name">{{ myName }}</span>
     </footer>
 
     <ChatGroupCreate v-if="groupOpen" @close="groupOpen = false" @created="onGroupCreated" />
+
+    <Teleport to="body">
+      <Transition name="menu">
+        <div
+          v-if="chatMenu && chatMenuChat"
+          ref="chatMenuRoot"
+          class="sidebar__dropdown sidebar__chat-menu"
+          role="menu"
+          :style="{ left: `${chatMenu.x}px`, top: `${chatMenu.y}px` }"
+        >
+          <button type="button" class="sidebar__menu-item" role="menuitem" @click="onTogglePin">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M9 4h6l-1 6 3 3H7l3-3z" />
+              <path d="M12 13v7" />
+              <path v-if="chatMenuChat.pinnedRank !== undefined" d="M4 4l16 16" />
+            </svg>
+            {{ chatMenuChat.pinnedRank === undefined ? 'Закрепить' : 'Открепить' }}
+          </button>
+        </div>
+      </Transition>
+    </Teleport>
   </aside>
 </template>
 
@@ -261,7 +375,7 @@ onBeforeUnmount(() => {
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 300px;
+  width: var(--sidebar-width, 300px);
   flex: none;
   background: var(--color-lift);
   border-right: 1px solid var(--chat-line);
@@ -346,6 +460,13 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-line);
   border-radius: 14px;
   box-shadow: var(--shadow-hard);
+}
+
+.sidebar__chat-menu {
+  position: fixed;
+  z-index: 150;
+  min-width: 0;
+  width: 220px;
 }
 
 .sidebar__menu-item {
@@ -502,9 +623,40 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.sidebar.is-compact .sidebar__head {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar.is-compact .sidebar__panel {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 8px;
+}
+
+.sidebar__search-btn {
+  width: 44px;
+  height: 42px;
+  border-radius: var(--chat-radius-lg);
+}
+
+.sidebar.is-compact .sidebar__list {
+  padding: 4px 8px 12px;
+}
+
+.sidebar.is-compact .sidebar__me {
+  justify-content: center;
+  padding: 14px 0;
+}
+
 @media (max-width: 900px) {
   .sidebar {
     width: 100%;
+  }
+
+  .sidebar__dropdown {
+    right: 0;
+    left: auto;
   }
 }
 </style>

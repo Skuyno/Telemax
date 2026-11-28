@@ -135,6 +135,14 @@ Host control server работает через Unix-сокет. Administration 
 
 ---
 
+## 2026-11-28 — Синхронизация maintenance с dev перед PR
+
+В `max` объединён актуальный `origin/dev` (`1297d17`). В конфликтах CI сохранены проверки установщика и maintenance; deploy зависит от обоих наборов. В Administration сохранены `COMMUNICATION_URL` и `MAINTENANCE_SOCKET`, новые действия блокировки, смены роли и сброса пароля используют общее актуальное имя `fetch_role`.
+
+После объединения: Administration — 48 passed, Install — 86 passed, API Gateway — 10 passed, Maintenance — 166 passed / 15 skipped на Windows. Прошли `go test ./...`, `go vet ./...`, Ruff, проверка структуры CI и Compose override. Локальный Go race-тест недоступен без CGO; он остаётся обязательным в Linux CI. Полный Docker-прогон maintenance из предыдущей записи после этого слияния не повторялся; он также подключён к CI PR. Identity, Communication и File Orchestrator совпадают с dev, их проверки выполняются в CI.
+
+---
+
 ## Правила, установленные пользователем по ходу работы над проектом
 
 - Крупные изменения фиксируются в бэклог-файле соответствующей ветки (`BACKLOG-<branch>.md`) в корне репозитория.
