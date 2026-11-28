@@ -15,6 +15,8 @@ export default defineNuxtConfig({
     head: {
       viewport: 'width=device-width, initial-scale=1, interactive-widget=resizes-content',
       link: [
+        { rel: 'manifest', href: '/manifest.webmanifest' },
+        { rel: 'apple-touch-icon', href: '/icons/telemax-180.png', sizes: '180x180' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {
