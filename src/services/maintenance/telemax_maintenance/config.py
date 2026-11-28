@@ -122,6 +122,7 @@ class Config:
     repo_root: Path
     state_dir: Path
     backup: BackupConfig | None = None
+    update: "UpdateConfig | None" = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -132,6 +133,7 @@ class Config:
         except (OSError, ValueError) as exc:
             raise ConfigurationError("Cannot read runner configuration") from exc
         backup = raw.pop("backup", None)
+        update = raw.pop("update", None)
         if set(raw) != {"deployment", "repo_root", "state_dir"} or not all(
             isinstance(value, str) for value in raw.values()
         ):
@@ -160,4 +162,70 @@ class Config:
             if backup is not None
             else None
         )
-        return cls(path, raw["deployment"], repo_root, state_dir, settings)
+        updates = UpdateConfig.load(update) if update is not None else None
+        if updates and settings is None:
+            raise ConfigurationError("Updates require backup configuration")
+        return cls(path, raw["deployment"], repo_root, state_dir, settings, updates)
+
+
+@dataclass(frozen=True)
+class UpdateConfig:
+    """Trusted host policy; HTTP callers can select a release, not these settings."""
+
+    repository: str = "Skuyno/Telemax"
+    nginx_service: str = "nginx"
+    nginx_config: str = "/etc/nginx/conf.d/default.conf"
+    infrastructure: tuple[str, ...] = ("db", "redis", "nats", "seaweedfs")
+    probes: dict | None = None
+    minimum_free_bytes: int = 2_147_483_648
+
+    @classmethod
+    def load(cls, raw: dict) -> "UpdateConfig":
+        """Reject arbitrary endpoints, commands and filesystem paths in policy."""
+        if not isinstance(raw, dict) or set(raw) - set(cls.__dataclass_fields__):
+            raise ConfigurationError("Invalid update configuration")
+        values = dict(raw)
+        if not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", values.get("repository", cls.repository)
+        ):
+            raise ConfigurationError("Invalid GitHub repository")
+        if "infrastructure" in values:
+            names = values["infrastructure"]
+            if (
+                not isinstance(names, list)
+                or not names
+                or len(set(names)) != len(names)
+            ):
+                raise ConfigurationError("Invalid infrastructure list")
+            values["infrastructure"] = tuple(names)
+        for name in (
+            *values.get("infrastructure", cls.infrastructure),
+            values.get("nginx_service", cls.nginx_service),
+        ):
+            if not isinstance(name, str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9_.-]{0,62}", name
+            ):
+                raise ConfigurationError("Invalid update service name")
+        config_path = values.get("nginx_config", cls.nginx_config)
+        if config_path != "/etc/nginx/conf.d/default.conf":
+            raise ConfigurationError("v1 uses the standard nginx server config path")
+        minimum = values.get("minimum_free_bytes", cls.minimum_free_bytes)
+        if type(minimum) is not int or minimum <= 0:
+            raise ConfigurationError("Invalid update free space reserve")
+        probes = values.get("probes", {})
+        if not isinstance(probes, dict):
+            raise ConfigurationError("Invalid update probes")
+        for name, probe in probes.items():
+            if (
+                not isinstance(name, str)
+                or not isinstance(probe, dict)
+                or set(probe) != {"tool", "port", "path"}
+                or probe["tool"] not in ("python", "wget", "node")
+                or type(probe["port"]) is not int
+                or not 1 <= probe["port"] <= 65535
+                or not isinstance(probe["path"], str)
+                or not re.fullmatch(r"/[A-Za-z0-9/_?.=&-]*", probe["path"])
+            ):
+                raise ConfigurationError("Invalid update HTTP probe")
+        values["probes"] = probes
+        return cls(**values)

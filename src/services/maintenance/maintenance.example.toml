@@ -22,3 +22,24 @@ minimum_free_bytes = 1073741824
 command_timeout_seconds = 1800
 stop_timeout_seconds = 30
 start_timeout_seconds = 120
+
+[update]
+repository = "Skuyno/Telemax"
+nginx_service = "nginx"
+infrastructure = ["db", "redis", "nats", "seaweedfs"]
+minimum_free_bytes = 2147483648
+
+[update.probes.api-gateway]
+tool = "python"
+port = 8000
+path = "/docs"
+
+[update.probes.ws-gateway]
+tool = "wget"
+port = 4333
+path = "/health"
+
+[update.probes.web]
+tool = "node"
+port = 3000
+path = "/"

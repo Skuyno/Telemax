@@ -129,7 +129,7 @@ def _require_quiet(context, docker, inventory) -> None:
         raise BackupError("A container wrote or restarted during the snapshot")
 
 
-def backup(context) -> None:
+def backup(context, *, hold=False, on_ingress_stopped=None):
     """Create and verify one bundle, restoring prior availability when safe."""
     config = context.store.config
     if config.backup is None:
@@ -179,6 +179,9 @@ def backup(context) -> None:
         ]
         others = [cid for cid in reversed(inventory.restart_ids) if cid not in ingress]
         for container_id in [*ingress, *others]:
+            if container_id in others and on_ingress_stopped is not None:
+                on_ingress_stopped()
+                on_ingress_stopped = None
             docker.call(
                 [
                     "stop",
@@ -261,10 +264,18 @@ def backup(context) -> None:
             "verifying_backup", "Checking all artifacts before publishing the backup"
         )
         version = (config.repo_root / "VERSION").read_text(encoding="utf-8").strip()
+        from telemax_maintenance.runtime import installed
+
+        current = installed(config)
         bundle.finish(
             {
                 "consistency": "application-writers-stopped",
                 "checkout_version": version,
+                "installed_release": {
+                    key: current.get(key) for key in ("version", "commit", "release_id")
+                }
+                if current
+                else None,
                 "image_ids": inventory.image_ids,
                 "databases": list(config.backup.databases),
                 "stateful_services": list(config.backup.stateful_services),
@@ -286,8 +297,10 @@ def backup(context) -> None:
     except BaseException as exc:
         failure = exc
 
-    if frozen and not isinstance(
-        failure, (CommandTimeout, KeyboardInterrupt, SystemExit)
+    if (
+        (not hold or failure is not None)
+        and frozen
+        and not isinstance(failure, (CommandTimeout, KeyboardInterrupt, SystemExit))
     ):
         try:
             resume_services(context, docker)
@@ -298,12 +311,13 @@ def backup(context) -> None:
             )
             if failure is None:
                 failure = exc
-    elif context.operation.needs_resume:
+    elif not hold and context.operation.needs_resume:
         context.store.event(
             context.operation, "Interrupted/uncertain stop requires manual resume"
         )
     if failure is not None:
         raise failure
+    return inventory
 
 
 def resume_failed(runner, operation_id: str, confirmation: str):

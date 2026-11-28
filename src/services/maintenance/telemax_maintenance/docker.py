@@ -12,7 +12,7 @@ from telemax_maintenance.errors import BackupError, CommandTimeout
 
 
 class Docker:
-    """A local Linux Docker daemon adapter; it never builds, pulls or removes."""
+    """Fixed-argv Linux daemon adapter shared by backup and deployment handlers."""
 
     def __init__(self, config: Config, lock_fd: int | None = None):
         """Use only the trusted config and optionally inherit the operation lock."""
@@ -36,6 +36,8 @@ class Docker:
             for key, value in os.environ.items()
             if not key.startswith("COMPOSE_")
         }
+        if executable == "git":
+            environment["GIT_TERMINAL_PROMPT"] = "0"
         options = {"pass_fds": (self.lock_fd,)} if self.lock_fd is not None else {}
         try:
             result = subprocess.run(
@@ -86,7 +88,7 @@ class Docker:
         if self.json(["info", "--format", "{{json .OSType}} "]) != "linux":
             raise BackupError("A Linux Docker daemon is required")
 
-    def compose(self, *args: str):
+    def compose(self, *args: str, bootstrap=False):
         """Render the exact explicitly configured Compose files and project."""
         command = [
             "compose",
@@ -98,9 +100,28 @@ class Docker:
         env_file = self.config.repo_root / "deploy" / ".env"
         if env_file.is_file():
             command += ["--env-file", str(env_file)]
-        for path in self.settings.compose_files:
+        for path in self.settings.compose_files if bootstrap else self.compose_files:
             command += ["--file", str(path)]
         return self.json([*command, "config", "--format", "json", *args])
+
+    @property
+    def compose_files(self):
+        """Follow the installed runtime plan after the first managed deployment."""
+        from telemax_maintenance.runtime import installed
+
+        current = installed(self.config)
+        return (current["compose_file"],) if current else self.settings.compose_files
+
+    def expected_compose_files(self, service):
+        """Infrastructure containers retain their original identity across updates."""
+        from telemax_maintenance.runtime import installed
+
+        current = installed(self.config)
+        return (
+            current.get("container_files", {}).get(service, self.compose_files)
+            if current
+            else self.compose_files
+        )
 
     def inspect(self, ids: list[str], *, sizes: bool = False) -> list[dict]:
         """Read immutable IDs and current state rather than guessing container names."""

@@ -188,6 +188,9 @@ def _plan(context, bundle, manifest) -> tuple[dict, dict, str]:
             service["healthcheck"] = health
         for mount in item.get("Mounts", []):
             target = PurePosixPath(mount["Destination"])
+            if name == "administration" and str(target) == "/run/telemax-maintenance":
+                service["environment"].pop("MAINTENANCE_SOCKET", None)
+                continue  # An isolated restored app must not control the live host.
             if (
                 not target.is_absolute()
                 or ".." in target.parts

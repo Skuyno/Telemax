@@ -50,6 +50,14 @@ class Operation:
     needs_resume: bool = False
     restore_project: str | None = None
     needs_cleanup: bool = False
+    release_id: int | None = None
+    commit_sha: str | None = None
+    release_version: str | None = None
+    needs_repair: bool = False
+    data_changed: bool = False
+    writes_reopened: bool = False
+    rolled_back: bool = False
+    rollback_started: bool = False
 
     @property
     def recovery_required(self) -> bool:
@@ -87,6 +95,27 @@ class Operation:
             raise ValueError("Invalid resume flag")
         if type(raw.get("needs_cleanup", False)) is not bool:
             raise ValueError("Invalid cleanup flag")
+        for field in (
+            "needs_repair",
+            "data_changed",
+            "writes_reopened",
+            "rolled_back",
+            "rollback_started",
+        ):
+            if type(raw.get(field, False)) is not bool:
+                raise ValueError("Invalid update state flag")
+        if raw.get("release_id") is not None and (
+            type(raw["release_id"]) is not int or raw["release_id"] <= 0
+        ):
+            raise ValueError("Invalid release id")
+        if raw.get("commit_sha") is not None and not re.fullmatch(
+            r"[0-9a-f]{40}", raw["commit_sha"]
+        ):
+            raise ValueError("Invalid commit SHA")
+        if raw.get("release_version") is not None and not isinstance(
+            raw["release_version"], str
+        ):
+            raise ValueError("Invalid release version")
         project = raw.get("restore_project")
         if project is not None:
             if not isinstance(project, str) or not re.fullmatch(

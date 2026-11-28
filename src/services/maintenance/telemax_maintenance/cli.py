@@ -1,4 +1,4 @@
-"""Trusted-operator CLI; no HTTP listener or arbitrary command execution."""
+"""Trusted-operator CLI and private socket startup; no arbitrary shell commands."""
 
 import argparse
 import json
@@ -32,7 +32,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         subparser.add_argument("--backup-id")
         subparser.add_argument("--confirm-deployment")
+        subparser.add_argument("--release-id", type=int)
+        subparser.add_argument("--expected-commit")
     commands.add_parser("recover")
+    commands.add_parser("releases")
+    commands.add_parser("serve")
+    repair_update = commands.add_parser("repair-update")
+    repair_update.add_argument("operation_id")
+    repair_update.add_argument("--confirm-deployment", required=True)
+    repair_update.add_argument("--allow-data-loss", action="store_true")
+    repair_update.add_argument("--keep-current", action="store_true")
     status = commands.add_parser("status")
     status.add_argument("operation_id", nargs="?")
     logs = commands.add_parser("logs")
@@ -58,10 +67,34 @@ def main(argv: list[str] | None = None) -> int:
                 background=args.command == "start",
                 backup_id=args.backup_id,
                 confirmation=args.confirm_deployment,
+                release_id=args.release_id,
+                expected_commit=args.expected_commit,
             )
             print(json.dumps(operation.to_dict()))
             return 0 if operation.status in (Status.QUEUED, Status.SUCCEEDED) else 1
-        if args.command == "recover":
+        if args.command == "serve":
+            from telemax_maintenance.control import serve
+
+            serve(runner)
+        elif args.command == "releases":
+            from telemax_maintenance.releases import availability
+
+            print(json.dumps(availability(runner.config)))
+        elif args.command == "repair-update":
+            from telemax_maintenance.update import repair
+
+            print(
+                json.dumps(
+                    repair(
+                        runner,
+                        args.operation_id,
+                        args.confirm_deployment,
+                        allow_data_loss=args.allow_data_loss,
+                        keep_current=args.keep_current,
+                    ).to_dict()
+                )
+            )
+        elif args.command == "recover":
             print(json.dumps([op.to_dict() for op in runner.recover()]))
         elif args.command == "verify-backup":
             manifest = verify_backup(runner.config, args.backup_id)

@@ -7,12 +7,12 @@ from unittest.mock import Mock
 
 import pytest
 from telemax_maintenance import store as store_module
+from telemax_maintenance.config import BackupConfig
 from telemax_maintenance.errors import (
     ConfigurationError,
     OperationBusy,
     RecoveryRequired,
     StateError,
-    UnsupportedOperation,
 )
 from telemax_maintenance.locking import deployment_lock
 from telemax_maintenance.models import OperationKind, Status
@@ -42,18 +42,24 @@ def test_check_persists_status_and_journal(runner):
 @pytest.mark.parametrize("kind", [OperationKind.UPDATE])
 def test_reserved_operations_are_not_fake_successes(runner, kind):
     """Unimplemented operations must fail before creating any state."""
-    with pytest.raises(UnsupportedOperation, match="not implemented"):
+    with pytest.raises(ConfigurationError, match="requires"):
         runner.start(kind)
     assert not runner.config.state_dir.exists()
 
 
 def test_all_handlers_share_one_lock(runner, monkeypatch):
     """A second operation type cannot run while another handler owns the lock."""
-    monkeypatch.setitem(HANDLERS, OperationKind.UPDATE, lambda context: None)
+    runner = Runner(
+        replace(
+            runner.config,
+            backup=BackupConfig(runner.config.state_dir / "backups", (), ("app",)),
+        )
+    )
+    monkeypatch.setitem(HANDLERS, OperationKind.BACKUP, lambda context: None)
 
     def attempt_second_operation(context):
         with pytest.raises(OperationBusy):
-            Runner(runner.config).start(OperationKind.UPDATE, background=False)
+            Runner(runner.config).start(OperationKind.BACKUP, background=False)
         context.checkpoint("still_running", "Other operation was rejected")
 
     monkeypatch.setitem(HANDLERS, OperationKind.CHECK, attempt_second_operation)
@@ -61,7 +67,7 @@ def test_all_handlers_share_one_lock(runner, monkeypatch):
         runner.start(OperationKind.CHECK, background=False).status == Status.SUCCEEDED
     )
     assert (
-        runner.start(OperationKind.UPDATE, background=False).status == Status.SUCCEEDED
+        runner.start(OperationKind.BACKUP, background=False).status == Status.SUCCEEDED
     )
 
 

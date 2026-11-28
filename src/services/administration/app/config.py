@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     """Application configuration settings loaded from environment variables."""
 
     identity_url: str = "http://identity:8000"
+    maintenance_socket: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=_find_env_file(),

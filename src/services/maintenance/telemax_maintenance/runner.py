@@ -22,6 +22,7 @@ from telemax_maintenance.locking import deployment_lock
 from telemax_maintenance.models import Operation, OperationKind, Status, utc_now
 from telemax_maintenance.restore import restore, validate_request
 from telemax_maintenance.store import Store
+from telemax_maintenance.update import update
 
 
 @dataclass
@@ -59,6 +60,7 @@ HANDLERS = {
     OperationKind.CHECK: check,
     OperationKind.BACKUP: backup,
     OperationKind.RESTORE: restore,
+    OperationKind.UPDATE: update,
 }
 
 
@@ -97,6 +99,8 @@ class Runner:
         background: bool = True,
         backup_id: str | None = None,
         confirmation: str | None = None,
+        release_id: int | None = None,
+        expected_commit: str | None = None,
     ) -> Operation:
         """Start a supported operation, detached by default, with no automatic retry."""
         if kind not in HANDLERS:
@@ -107,14 +111,66 @@ class Runner:
             raise ConfigurationError(
                 "Configure the backup section before running backup"
             )
+        release = None
+        if kind == OperationKind.UPDATE:
+            from telemax_maintenance.releases import resolve, version_tuple
+            from telemax_maintenance.runtime import installed
+
+            if (
+                self.config.update is None
+                or confirmation != self.config.deployment
+                or type(release_id) is not int
+                or release_id <= 0
+                or backup_id is not None
+            ):
+                raise ConfigurationError(
+                    "Update requires policy, release id and deployment confirmation"
+                )
+            release = resolve(self.config, release_id)
+            if (
+                not release
+                or expected_commit is not None
+                and release["commit"] != expected_commit
+            ):
+                raise ConfigurationError(
+                    "Selected release changed; check releases again"
+                )
+            current = installed(self.config)
+            if (
+                current
+                and current.get("version")
+                and version_tuple(release["version"])
+                <= version_tuple(current["version"])
+            ):
+                raise ConfigurationError("Only a newer release can be installed")
+        elif release_id is not None or expected_commit is not None:
+            raise ConfigurationError("Release options are only valid for update")
         if kind == OperationKind.RESTORE:
             backup_id = validate_request(self.config, backup_id, confirmation)
-        elif backup_id is not None or confirmation is not None:
+        elif kind != OperationKind.UPDATE and (
+            backup_id is not None or confirmation is not None
+        ):
             raise ConfigurationError("Restore options are only valid for restore")
         self.store.prepare()
         with deployment_lock(self.store.lock_path) as lock_fd:
             self.store.bind()
+            if release:
+                current = installed(self.config)
+                if (
+                    current
+                    and current.get("version")
+                    and version_tuple(release["version"])
+                    <= version_tuple(current["version"])
+                ):
+                    raise ConfigurationError(
+                        "A newer release was installed while checking updates"
+                    )
             operation = self._new(kind)
+            if release:
+                operation.release_id = release["id"]
+                operation.commit_sha = release["commit"]
+                operation.release_version = release["version"]
+                self.store.save(operation)
             if kind == OperationKind.RESTORE:
                 operation.backup_id = backup_id
                 operation.restore_project = "tmrestore-" + operation.id.replace("-", "")
@@ -206,7 +262,7 @@ class Runner:
         self, operation: Operation, status: Status, error: str | None = None
     ) -> None:
         if status == Status.SUCCEEDED and (
-            operation.needs_resume or operation.needs_cleanup
+            operation.needs_resume or operation.needs_cleanup or operation.needs_repair
         ):
             status, error = Status.FAILED, "Services require operator recovery"
         operation.status = status
@@ -240,6 +296,8 @@ class Runner:
             operation = self.store.get(operation_id)
             if not operation.recovery_required:
                 raise StateError("Operation does not need acknowledgement")
+            if operation.needs_repair:
+                raise StateError("Repair the update before acknowledgement")
             if operation.needs_resume:
                 raise StateError("Resume the recorded services before acknowledgement")
             if operation.needs_cleanup:

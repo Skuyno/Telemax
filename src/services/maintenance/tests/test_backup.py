@@ -330,6 +330,30 @@ def test_complete_backup_preserves_data_and_prior_availability(backup_setup):
     assert [item.id for item in runner.store.records()] == [operation.id]
 
 
+def test_managed_runtime_preserves_bootstrap_env_files(backup_setup, monkeypatch):
+    """Inlining env in a pinned plan must not lose the next release's inputs."""
+    from telemax_maintenance.inventory import collect
+
+    runner, docker = backup_setup
+    secret = runner.config.repo_root / "service.env"
+    secret.write_text("KEY=secret\n")
+    docker.compose_files = (runner.config.state_dir / "runtime.json",)
+    docker.expected_compose_files = lambda service: runner.config.backup.compose_files
+    original = docker.compose
+
+    def render(*args, bootstrap=False):
+        value = original(*args)
+        if bootstrap:
+            value["services"]["identity"]["env_file"] = [{"path": str(secret)}]
+        return value
+
+    monkeypatch.setattr(docker, "compose", render)
+    assert secret in collect(runner.config, docker).config_files
+    secret.unlink()
+    with pytest.raises(BackupError, match="bootstrap environment"):
+        collect(runner.config, docker)
+
+
 @pytest.mark.parametrize(
     "failure", ["pg_dump", "pg_dumpall", "pg_restore", "cp", "export"]
 )

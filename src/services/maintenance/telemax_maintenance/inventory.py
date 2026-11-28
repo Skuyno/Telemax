@@ -91,9 +91,12 @@ def collect(config: Config, docker: Docker) -> Inventory:
         actual_files = labels.get("com.docker.compose.project.config_files", "").split(
             ","
         )
-        if [Path(value).resolve() for value in actual_files] != list(
-            settings.compose_files
-        ):
+        expected_files = getattr(docker, "compose_files", settings.compose_files)
+        if hasattr(docker, "expected_compose_files"):
+            expected_files = docker.expected_compose_files(name)
+        if [Path(value).resolve() for value in actual_files] != [
+            Path(value).resolve() for value in expected_files
+        ]:
             raise BackupError(
                 "Configured Compose files do not match running deployment"
             )
@@ -128,6 +131,10 @@ def collect(config: Config, docker: Docker) -> Inventory:
     files = (
         set(settings.compose_files) | set(settings.extra_config_files) | {config.path}
     )
+    files.update(Path(value) for value in getattr(docker, "compose_files", ()))
+    installed_metadata = config.state_dir / "installed.json"
+    if installed_metadata.is_file():
+        files.add(installed_metadata)
     for candidate in (
         config.repo_root / ".env",
         config.repo_root / "deploy" / ".env",
@@ -153,6 +160,21 @@ def collect(config: Config, docker: Docker) -> Inventory:
             databases.add(environment["POSTGRES_DB"])
     if databases != set(settings.databases):
         raise BackupError("Configured databases do not cover all application services")
+    # Runtime plans inline environment values. Preserve the original env files
+    # too, so subsequent releases can render their bootstrap Compose securely.
+    if tuple(getattr(docker, "compose_files", settings.compose_files)) != tuple(
+        settings.compose_files
+    ):
+        bootstrap = docker.compose("--no-env-resolution", bootstrap=True)
+        for definition in bootstrap.get("services", {}).values():
+            for entry in definition.get("env_file", []):
+                path = Path(
+                    entry["path"] if isinstance(entry, dict) else entry
+                ).resolve()
+                if path.is_file():
+                    files.add(path)
+                elif not isinstance(entry, dict) or entry.get("required", True):
+                    raise BackupError("A bootstrap environment file is missing")
     if not set(settings.databases) <= docker.database_sizes(postgres).keys():
         raise BackupError("A configured working database is missing")
 
@@ -185,6 +207,14 @@ def collect(config: Config, docker: Docker) -> Inventory:
                 raise BackupError("Storage source must be an absolute host path")
             source_path = Path(source).resolve()
             if (
+                source_path == config.state_dir / "control"
+                and service_name(item) == "administration"
+                and str(target) == "/run/telemax-maintenance"
+                and mount.get("Type") == "bind"
+                and not mount.get("RW")
+            ):
+                continue  # Live control sockets are not application data.
+            if (
                 not source_path.is_absolute()
                 or not source_path.exists()
                 or source_path == Path(source_path.anchor)
@@ -194,6 +224,7 @@ def collect(config: Config, docker: Docker) -> Inventory:
                 or source_path in settings.destination.parents
                 or source_path == config.state_dir
                 or source_path in config.state_dir.parents
+                or config.state_dir in source_path.parents
             ):
                 raise BackupError("Unsafe, recursive or live PostgreSQL storage source")
             if service_name(item) == settings.postgres_service and mount.get("RW"):

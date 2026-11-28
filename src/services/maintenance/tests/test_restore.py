@@ -21,6 +21,7 @@ from telemax_maintenance.errors import (
     StateError,
 )
 from telemax_maintenance.extraction import extract_private
+from telemax_maintenance.inventory import service_name
 from telemax_maintenance.models import Operation, OperationKind, Status
 from test_backup import backup_setup as backup_setup
 from test_backup import tar_bytes
@@ -196,6 +197,38 @@ def test_restore_recovers_into_new_stopped_storage(restore_setup):
             assert definition["image"] == docker.image
     assert "secret-output" not in runner.store.logs(operation.id)
     assert verify_backup(runner.config, backup_id)["restore_tested"] is False
+
+
+def test_isolated_restore_cannot_control_the_live_maintenance_runner(restore_setup):
+    """A restored Administration receives neither the live socket nor its address."""
+    runner, docker, backup_id = restore_setup
+
+    def add_live_control(containers):
+        admin = next(
+            item for item in containers if service_name(item) == "administration"
+        )
+        admin["Config"]["Env"].append(
+            "MAINTENANCE_SOCKET=/run/telemax-maintenance/maintenance.sock"
+        )
+        admin["Mounts"].append(
+            {
+                "Type": "bind",
+                "Source": str(runner.config.state_dir / "control"),
+                "Destination": "/run/telemax-maintenance",
+                "RW": False,
+            }
+        )
+
+    _rewrite_artifact(
+        runner, backup_id, "configuration/containers.json", add_live_control
+    )
+    operation = run_restore(restore_setup)
+    assert operation.status == Status.SUCCEEDED, runner.store.logs(operation.id)
+    admin = docker.plan["services"]["administration"]
+    assert "MAINTENANCE_SOCKET" not in admin["environment"]
+    assert not any(
+        mount["target"] == "/run/telemax-maintenance" for mount in admin["volumes"]
+    )
 
 
 @pytest.mark.parametrize("failure", ["pg_restore", "psql", "ready", "start", "cp"])

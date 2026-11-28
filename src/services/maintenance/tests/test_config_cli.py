@@ -84,8 +84,8 @@ def test_cli_run_status_logs(config_file, capsys):
 @pytest.mark.parametrize("kind", ["update"])
 def test_cli_reserved_operations_fail(config_file, capsys, kind):
     """Operators cannot mistake scaffolding for a successful backup/update."""
-    assert main(["--config", str(config_file), "start", kind]) == 5
-    assert "not implemented" in capsys.readouterr().err
+    assert main(["--config", str(config_file), "start", kind]) == 1
+    assert "requires" in capsys.readouterr().err
 
 
 def test_cli_rejects_shell_commands(config_file):
