@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Телемакс",
+  "short_name": "Телемакс",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#070b1c",
+  "theme_color": "#070b1c",
+  "icons": [
+    { "src": "/icons/telemax-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/telemax-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
