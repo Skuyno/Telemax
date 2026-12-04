@@ -1,6 +1,20 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: "Published stable GitHub Release id"
+        required: true
+        type: string
+      expected_commit:
+        description: "Confirmed release commit SHA (40 lowercase hex characters)"
+        required: true
+        type: string
+      confirm_deployment:
+        description: "Exact server Compose project name"
+        required: true
+        type: string
   push:
     branches: [main, dev]
   pull_request:
@@ -173,14 +187,53 @@ jobs:
         working-directory: src/services/install
         run: pytest -q
 
+  test-maintenance:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runner and test dependencies
+        working-directory: src/services/maintenance
+        run: python -m pip install . pytest
+      - name: Run tests
+        working-directory: src/services/maintenance
+        run: python -m pytest -q
+
+  test-maintenance-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated test runner and backend probe images
+        shell: bash
+        run: |
+          docker build -t telemax-maintenance-test:local src/services/maintenance/tests/integration
+          for service in identity communication file-orchestrator api-gateway; do
+            docker build -t "telemax-maintenance-probe/$service:local" "src/services/$service"
+          done
+      - name: Verify real backup and restore with disposable Docker projects
+        shell: bash
+        run: |
+          workspace="tmmaintenance-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$workspace"
+          source_path=$(docker volume inspect --format '{{.Mountpoint}}' "$workspace")
+          trap 'docker volume rm "$workspace"' EXIT
+          docker run --rm \
+            --mount "type=bind,source=$PWD/src/services/maintenance,target=/code,readonly" \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=volume,source=$workspace,target=$source_path" \
+            --env TELEMAX_DOCKER_TESTS=1 --env TELEMAX_APP_TESTS=1 \
+            --env "TELEMAX_TEST_ROOT=$source_path" \
+            telemax-maintenance-test:local -q -p no:cacheprovider tests/integration
+
   deploy:
-    # Only after every check passes, and only for a dev -> main merge — not
-    # a direct push to main, not a push to dev, not a PR run. GitHub's
-    # default merge-commit message for that is "Merge pull request #NN from
-    # <owner>/dev", so a message ending in "/dev" is this repo's actual,
-    # observed signature for exactly that (see `git log --merges`) — any
-    # ordinary commit landing on main any other way won't happen to end
-    # with that.
+    # Explicit operator launch selects a stable release. The host runner owns
+    # checkout preparation, the maintenance lock, backup, migrations and recovery.
     needs:
       - lint
       - test-identity
@@ -189,27 +242,19 @@ jobs:
       - test-api-gateway
       - test-administration
       - test-ws-gateway
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'push' &&
-      endsWith(github.event.head_commit.message, '/dev')
-    runs-on: self-hosted
+      - test-install
+      - test-maintenance
+      - test-maintenance-docker
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Default behavior runs `git clean -ffdx` before checkout, which
-          # would delete every untracked file in the working tree — on this
-          # runner that's the server's own gitignored .env files for every
-          # service. clean: false keeps them; git still fast-forwards the
-          # tracked files normally.
-          clean: false
-      - name: Rebuild and restart containers
-        working-directory: deploy
-        # docker-compose-main.yml is server-local (gitignored, created by
-        # hand — see its own header comment) and holds the prod-only
-        # overrides (closed ports etc.). Without -f here, CI would only
-        # ever apply docker-compose.yml and silently undo those overrides
-        # on every auto-deploy.
-        run: docker compose -f docker-compose.yml -f docker-compose-main.yml up -d --build
-      - name: Drop dangling images from previous builds
-        run: docker image prune -f
+      - name: Install confirmed release through the shared host runner
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          CONFIRM_DEPLOYMENT: ${{ inputs.confirm_deployment }}
+        run: >-
+          sudo -n -- /opt/telemax-maintenance/venv/bin/telemax-maintenance
+          --config /etc/telemax/maintenance.toml run update
+          --release-id "$RELEASE_ID" --expected-commit "$EXPECTED_COMMIT"
+          --confirm-deployment "$CONFIRM_DEPLOYMENT"

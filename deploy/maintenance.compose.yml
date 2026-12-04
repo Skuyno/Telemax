@@ -1,0 +1,17 @@
+# Optional host control socket. Start the systemd control service first.
+# The socket directory is shared; Docker's own socket is never mounted here.
+services:
+  administration:
+    environment:
+      MAINTENANCE_SOCKET: /run/telemax-maintenance/maintenance.sock
+    volumes:
+      - type: bind
+        source: ${MAINTENANCE_CONTROL_DIR:-/var/lib/telemax-maintenance/control}
+        target: /run/telemax-maintenance
+        read_only: true
+        bind:
+          create_host_path: false
+  api-gateway:
+    ports: !reset []
+  ws-gateway:
+    ports: !reset []
