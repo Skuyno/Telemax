@@ -143,6 +143,10 @@ class RestoreDocker:
         """Only completed dump restores become visible databases."""
         return dict(self.databases)
 
+    def wait_postgres_ready(self, container):
+        """Model a fully initialized database before allowing data restoration."""
+        self.wait_ready(container["Id"])
+
 
 @pytest.fixture
 def restore_setup(backup_setup, monkeypatch):

@@ -248,7 +248,7 @@ def test_real_storage_roundtrip(application):
                 }
             ],
             "healthcheck": {
-                "test": ["CMD", "pg_isready", "-U", "postgres"],
+                "test": ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
                 "interval": "1s",
                 "retries": 60,
             },
@@ -424,7 +424,17 @@ def test_real_storage_roundtrip(application):
             backup_id=backup.id,
             confirmation=project,
         )
-        assert restore.status == Status.SUCCEEDED, runner.store.logs(restore.id)
+        if restore.status != Status.SUCCEEDED:
+            # Fixture-only diagnostics; production journals keep raw stderr private.
+            database = service_id(restore.restore_project, "db")
+            logs = subprocess.run(
+                ["docker", "logs", database], capture_output=True, timeout=30
+            )
+            pytest.fail(
+                runner.store.logs(restore.id)
+                + "\nPostgreSQL fixture logs:\n"
+                + (logs.stdout + logs.stderr).decode(errors="replace")
+            )
         target_path = root / "state/restores" / restore.id / "compose.json"
         assert not any(
             item["State"]["Running"]

@@ -444,7 +444,7 @@ def restore(context) -> None:
         if len(targets) != 1 or service_name(targets[0]) != postgres_name:
             raise BackupError("Unexpected container in restore target")
         postgres = targets[0]
-        docker.wait_ready(postgres["Id"])
+        docker.wait_postgres_ready(postgres)
         with tempfile.TemporaryFile(dir=root) as source:
             source.write(
                 _roles(
@@ -509,7 +509,7 @@ def restore(context) -> None:
                 )
         # Actually boot the recovered configuration, not just check a dump's TOC.
         docker.call(["start", postgres["Id"]])
-        docker.wait_ready(postgres["Id"])
+        docker.wait_postgres_ready(postgres)
         if not set(config.backup.databases) <= docker.database_sizes(postgres).keys():
             raise BackupError("Recovered configuration cannot access all databases")
         stop_target(context, docker)

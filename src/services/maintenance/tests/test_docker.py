@@ -93,6 +93,51 @@ def test_postgres_uses_local_socket_and_never_passes_a_password(adapter, monkeyp
     assert call.call_args.kwargs["input_file"] is source
 
 
+def test_postgres_waits_past_temporary_socket_server(adapter, monkeypatch):
+    """A healthy initdb process cannot permit restore before TCP startup."""
+    monkeypatch.setattr(adapter, "wait_ready", Mock())
+    call = Mock(side_effect=[BackupError("initializing"), b""])
+    monkeypatch.setattr(adapter, "call", call)
+    monkeypatch.setattr("telemax_maintenance.docker.time.sleep", lambda _: None)
+    adapter.wait_postgres_ready(
+        {
+            "Id": "target",
+            "Config": {
+                "Env": [
+                    "POSTGRES_USER=owner",
+                    "POSTGRES_PASSWORD=secret",
+                    "PGHOST=remote",
+                ]
+            },
+        }
+    )
+    assert call.call_count == 2
+    argv = call.call_args.args[0]
+    assert "--host=127.0.0.1" in argv and "--port=5432" in argv
+    assert "secret" not in repr(argv) and "remote" not in repr(argv)
+
+
+@pytest.mark.parametrize("problem", ["timeout", "deadline"])
+def test_postgres_readiness_failure_does_not_restore_early(
+    adapter, monkeypatch, problem
+):
+    """Uncertain commands propagate; exhausted readiness budgets fail closed."""
+    monkeypatch.setattr(adapter, "wait_ready", Mock())
+    monkeypatch.setattr("telemax_maintenance.docker.time.sleep", lambda _: None)
+    monkeypatch.setattr(
+        "telemax_maintenance.docker.time.monotonic",
+        Mock(side_effect=[0, 0, adapter.settings.start_timeout_seconds + 1]),
+    )
+    error = (
+        CommandTimeout("uncertain")
+        if problem == "timeout"
+        else BackupError("not ready")
+    )
+    monkeypatch.setattr(adapter, "call", Mock(side_effect=error))
+    with pytest.raises(CommandTimeout if problem == "timeout" else BackupError):
+        adapter.wait_postgres_ready({"Id": "target", "Config": {"Env": []}})
+
+
 def test_remote_daemon_is_rejected(adapter, monkeypatch):
     """A local filesystem inventory cannot be used against a remote Docker host."""
     monkeypatch.setenv("DOCKER_HOST", "ssh://remote")

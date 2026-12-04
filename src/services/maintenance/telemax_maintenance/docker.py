@@ -254,3 +254,41 @@ class Docker:
                 break
             time.sleep(0.25)
         raise BackupError("A service did not become running/healthy")
+
+    def wait_postgres_ready(self, container: dict) -> None:
+        """Exclude initdb's temporary socket-only server before restoring SQL."""
+        environment = dict(
+            item.split("=", 1) for item in container["Config"]["Env"] if "=" in item
+        )
+        username = environment.get("POSTGRES_USER", "postgres")
+        port = environment.get("PGPORT") or "5432"
+        if (
+            not username
+            or "\0" in username
+            or not port.isascii()
+            or not port.isdecimal()
+            or not 1 <= int(port) <= 65535
+        ):
+            raise BackupError("Invalid PostgreSQL readiness configuration")
+        deadline = time.monotonic() + self.settings.start_timeout_seconds
+        self.wait_ready(container["Id"])
+        while time.monotonic() < deadline:
+            try:
+                self.call(
+                    [
+                        "exec",
+                        container["Id"],
+                        "pg_isready",
+                        "--host=127.0.0.1",
+                        f"--port={port}",
+                        f"--username={username}",
+                        "--dbname=postgres",
+                        "--timeout=1",
+                    ]
+                )
+                return
+            except CommandTimeout:
+                raise
+            except BackupError:
+                time.sleep(0.25)
+        raise BackupError("PostgreSQL initialization did not complete")
