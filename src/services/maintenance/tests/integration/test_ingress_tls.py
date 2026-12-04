@@ -76,7 +76,7 @@ def test_maintenance_retains_https_and_cannot_proxy_to_candidate():
             "run",
             "--detach",
             "--pull",
-            "never",
+            "missing",
             "--name",
             name,
             "--publish",
