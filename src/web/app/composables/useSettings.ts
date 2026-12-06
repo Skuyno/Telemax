@@ -10,14 +10,16 @@ function fromResponse(res: UserSettingsResponse): UserSettings {
 export function useSettings() {
   const api = useApi()
   const store = useSettingsStore()
+  const auth = useAuthStore()
 
   async function load() {
+    const userId = auth.user?.id
     store.status = 'loading'
     try {
       const res = await api<UserSettingsResponse>('/me/settings')
-      store.setSettings(fromResponse(res))
+      if (auth.user?.id === userId) store.setSettings(fromResponse(res))
     } catch (e) {
-      store.status = 'error'
+      if (auth.user?.id === userId) store.status = 'error'
       throw e
     }
   }
