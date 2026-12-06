@@ -9,6 +9,7 @@ import type {
   PinnedMessageResponse,
   PinScope,
   UserSearchResult,
+  VoiceMessageInput,
   WsEvent,
 } from '~/types/chat'
 
@@ -34,6 +35,8 @@ function toMessage(raw: MessageResponse): Message {
     editedAt: raw.edited_at,
     isDeleted: raw.is_deleted,
     attachmentIds: raw.attachment_file_ids ?? [],
+    kind: raw.kind ?? 'text',
+    voiceDurationSeconds: raw.voice_duration_seconds ?? null,
     replyToId: raw.reply_to_message_id ?? null,
     forwardedFromSenderId: raw.forwarded_from_sender_id ?? null,
     isService: raw.kind === 'service',
@@ -62,7 +65,11 @@ export function useChats() {
 
   async function loadChats() {
     const me = chatStore.meId
-    if (!me) return
+    if (!me) {
+      chatStore.isLoadingChats = false
+      chatStore.chatsError = 'Не удалось загрузить профиль. Обновите страницу.'
+      return
+    }
 
     chatStore.isLoadingChats = true
     chatStore.chatsError = ''
@@ -123,7 +130,7 @@ export function useChats() {
             pinnedRank: chat.is_pinned ? index : undefined,
             lastMessage: last
               ? {
-                  body: last.body,
+                  body: messagePreview(last.body, last.kind),
                   createdAt: last.created_at,
                   authorLabel: last.sender_id === me && !isSaved ? 'Вы' : undefined,
                 }
@@ -168,18 +175,20 @@ export function useChats() {
     body: string,
     attachmentIds: string[] = [],
     replyToId: string | null = null,
+    voice?: VoiceMessageInput,
   ) {
     const text = body.trim()
-    if (!text && !attachmentIds.length) return
+    if (!voice && !text && !attachmentIds.length) return
 
     const saved = await api<MessageResponse>(`/chats/${chatId}/messages`, {
       method: 'POST',
       // client_msg_id — ключ идемпотентности: повтор запроса не создаст дубль.
       body: {
-        body: text,
-        client_msg_id: randomId(),
-        attachment_file_ids: attachmentIds,
+        body: voice ? '' : text,
+        client_msg_id: voice?.clientMessageId ?? randomId(),
+        attachment_file_ids: voice ? [voice.fileId] : attachmentIds,
         reply_to_message_id: replyToId,
+        ...(voice ? { kind: 'voice', voice_duration_seconds: voice.durationSeconds } : {}),
       },
     })
     chatStore.addMessage(toMessage(saved))
@@ -487,14 +496,20 @@ export function useChats() {
           createdAt: data.created_at,
           editedAt: null,
           isDeleted: false,
-          attachmentIds: [],
+          attachmentIds: data.attachment_file_ids ?? [],
+          kind: data.kind ?? 'text',
+          voiceDurationSeconds: data.voice_duration_seconds ?? null,
           replyToId: data.reply_to_message_id ?? null,
           forwardedFromSenderId: data.forwarded_from_sender_id ?? null,
           isService: data.kind === 'service',
           serviceAction: data.service_action ?? null,
           serviceTargetId: data.service_target_message_id ?? null,
         })
-        if (data.chat_id === chatStore.activeChatId && data.sender_id !== chatStore.meId) {
+        if (
+          data.attachment_file_ids === undefined &&
+          data.chat_id === chatStore.activeChatId &&
+          data.sender_id !== chatStore.meId
+        ) {
           syncRecentMessages(data.chat_id)
         }
         ensureProfiles(

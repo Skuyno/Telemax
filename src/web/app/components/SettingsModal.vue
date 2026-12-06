@@ -4,6 +4,7 @@ import type { UserSettings } from '~/types/settings'
 const auth = useAuthStore()
 const settingsStore = useSettingsStore()
 const { load, update } = useSettings()
+const { status: pushStatus, enableOnDevice } = usePushNotifications()
 const { logout, updateProfile, uploadAvatar, removeAvatar, resetPassword } = useAuth()
 
 const avatarInput = ref<HTMLInputElement | null>(null)
@@ -73,7 +74,7 @@ const justSaved = ref(false)
 let savedTimer: ReturnType<typeof setTimeout> | undefined
 
 onMounted(() => {
-  load().catch(() => {})
+  if (!settingsStore.data && settingsStore.status !== 'loading') load().catch(() => {})
 })
 
 onBeforeUnmount(() => {
@@ -197,7 +198,7 @@ function onBackdropClick(event: MouseEvent) {
 }
 
 async function onLogout() {
-  logout()
+  await logout()
   await navigateTo('/login')
 }
 </script>
@@ -355,6 +356,30 @@ async function onLogout() {
               hint="Показывать уведомления о новых сообщениях"
               :disabled="isSaving"
             />
+            <template v-if="settingsStore.data.notificationsEnabled && draft.notificationsEnabled">
+              <p v-if="pushStatus === 'subscribed'" class="settings-note" role="status">
+                Push-уведомления включены на этом устройстве.
+              </p>
+              <p v-else-if="pushStatus === 'denied'" class="settings-note" role="status">
+                Уведомления заблокированы. Разрешите их в настройках браузера и обновите страницу.
+              </p>
+              <p v-else-if="pushStatus === 'unavailable'" class="settings-note" role="status">
+                Push-уведомления недоступны на этом устройстве. На iPhone откройте Телемакс с экрана «Домой».
+              </p>
+              <template v-else>
+                <p v-if="pushStatus === 'error'" class="settings-note is-error" role="status">
+                  Не удалось включить push-уведомления.
+                </p>
+                <button
+                  type="button"
+                  class="push-enable"
+                  :disabled="isSaving || pushStatus === 'working'"
+                  @click="enableOnDevice"
+                >
+                  {{ pushStatus === 'working' ? 'Подключаем уведомления…' : 'Включить на этом устройстве' }}
+                </button>
+              </template>
+            </template>
             <SettingsToggle
               v-model="draft.acceptCalls"
               label="Звонки на этом устройстве"
@@ -443,6 +468,21 @@ async function onLogout() {
 </template>
 
 <style scoped>
+.push-enable {
+  align-self: flex-start;
+  padding: 8px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-ground);
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.push-enable:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .settings-modal {
   position: fixed;
   inset: 0;

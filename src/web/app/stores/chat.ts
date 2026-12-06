@@ -190,7 +190,7 @@ export const useChatStore = defineStore('chat', {
       const chat = this.chats.find((item) => item.id === message.chatId)
       if (chat) {
         chat.lastMessage = {
-          body: message.body,
+          body: messagePreview(message.body, message.kind),
           createdAt: message.createdAt,
           authorLabel: message.senderId === this.meId && !chat.isSaved ? 'Вы' : undefined,
         }
@@ -227,7 +227,7 @@ export const useChatStore = defineStore('chat', {
         const visible = [...next].reverse().find((item) => !item.isDeleted)
         chat.lastMessage = visible
           ? {
-              body: visible.body,
+              body: messagePreview(visible.body, visible.kind),
               createdAt: visible.createdAt,
               authorLabel: visible.senderId === this.meId && !chat.isSaved ? 'Вы' : undefined,
             }

@@ -1,6 +1,18 @@
 <script setup lang="ts">
 const route = useRoute()
 const auth = useAuthStore()
+const router = useRouter()
+
+function onWorkerMessage(event: MessageEvent) {
+  if (event.data?.type !== 'open-chat') return
+  const chatId = openChatId(event.data.chatId)
+  if (!chatId) return
+  const path = auth.isAuthenticated ? '/' : '/login'
+  void router.replace({ path, query: { ...route.query, openChat: chatId } })
+}
+
+onMounted(() => navigator.serviceWorker?.addEventListener('message', onWorkerMessage))
+onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', onWorkerMessage))
 
 // Chats stay mounted across "/" and "/settings" so opening settings never
 // unmounts the chats screen underneath — settings renders as an overlay

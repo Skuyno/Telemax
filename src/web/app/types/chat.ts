@@ -27,11 +27,21 @@ export interface Message {
   editedAt: string | null
   isDeleted: boolean
   attachmentIds: string[]
+  kind?: MessageKind
+  voiceDurationSeconds?: number | null
   replyToId?: string | null
   forwardedFromSenderId?: string | null
   isService?: boolean
   serviceAction?: string | null
   serviceTargetId?: string | null
+}
+
+export type MessageKind = 'text' | 'service' | 'voice'
+
+export interface VoiceMessageInput {
+  fileId: string
+  durationSeconds: number
+  clientMessageId: string
 }
 
 export type PinScope = 'me' | 'everyone'
@@ -95,6 +105,7 @@ export interface ChatResponse {
     body: string
     sender_id: string
     created_at: string
+    kind?: MessageKind
   } | null
 }
 
@@ -117,7 +128,8 @@ export interface MessageResponse {
   attachment_file_ids: string[]
   reply_to_message_id?: string | null
   forwarded_from_sender_id?: string | null
-  kind?: 'text' | 'service'
+  kind?: MessageKind
+  voice_duration_seconds?: number | null
   service_action?: string | null
   service_target_message_id?: string | null
 }
@@ -148,7 +160,9 @@ export interface MessageCreatedEvent {
     created_at: string
     reply_to_message_id?: string
     forwarded_from_sender_id?: string
-    kind?: 'text' | 'service'
+    attachment_file_ids?: string[] | null
+    kind?: MessageKind
+    voice_duration_seconds?: number | null
     service_action?: string
     service_target_message_id?: string
   }

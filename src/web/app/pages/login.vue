@@ -11,6 +11,7 @@ const isSubmitting = ref(false)
 const errorMessage = ref('')
 
 const { login, register } = useAuth()
+const route = useRoute()
 
 function switchMode(next: Mode) {
   if (mode.value === next) return
@@ -34,7 +35,7 @@ async function onSubmit() {
     } else {
       await register(username.value, password.value)
     }
-    await navigateTo('/')
+    await navigateTo({ path: '/', query: { openChat: openChatId(route.query.openChat) } })
   } catch (e) {
     errorMessage.value = mapAuthErrorMessage(
       e,

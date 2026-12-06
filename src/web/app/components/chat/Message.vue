@@ -115,6 +115,7 @@ const hasCaption = computed(() => hasMedia.value && Boolean(props.message.body))
             v-for="fileId in message.attachmentIds"
             :key="fileId"
             :file-id="fileId"
+            :voice-duration="message.kind === 'voice' ? (message.voiceDurationSeconds ?? 0) : undefined"
             :own="own"
           />
         </div>
@@ -174,7 +175,7 @@ const hasCaption = computed(() => hasMedia.value && Boolean(props.message.body))
         </svg>
       </button>
       <button
-        v-if="own && message.body"
+        v-if="own && message.body && message.kind !== 'voice'"
         type="button"
         class="line__action"
         aria-label="Изменить сообщение"

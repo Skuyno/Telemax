@@ -1,4 +1,5 @@
 import type { TokenResponse } from '~/types/auth'
+import type { NuxtApp } from '#app'
 
 // Module-level, not per-call: several requests can 401 around the same
 // time (e.g. right after a reload, before the access token's been
@@ -6,32 +7,40 @@ import type { TokenResponse } from '~/types/auth'
 // of each firing their own POST /auth/refresh.
 let refreshPromise: Promise<string | null> | null = null
 
-async function performRefresh(): Promise<string | null> {
-  const auth = useAuthStore()
-  const config = useRuntimeConfig()
-  if (!auth.refreshToken) return null
+async function performRefresh(nuxtApp: NuxtApp): Promise<string | null> {
+  const auth = nuxtApp.runWithContext(() => useAuthStore())
+  const config = nuxtApp.runWithContext(() => useRuntimeConfig())
+  const refreshToken = auth.refreshToken
+  if (!refreshToken) {
+    nuxtApp.runWithContext(() => auth.logout())
+    return null
+  }
 
   try {
     const tokens = await $fetch<TokenResponse>('/auth/refresh', {
       baseURL: config.public.apiBase,
       method: 'POST',
-      body: { refresh_token: auth.refreshToken },
+      body: { refresh_token: refreshToken },
     })
-    auth.setTokens({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token })
+    if (auth.refreshToken !== refreshToken) return auth.accessToken
+    nuxtApp.runWithContext(() => auth.setTokens({
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+    }))
     return tokens.access_token
   } catch {
     // The refresh token itself is invalid/expired (or the account's
     // token_version moved on, e.g. a password change elsewhere) — nothing
     // left to try, the session is really over.
-    auth.logout()
+    if (auth.refreshToken === refreshToken) nuxtApp.runWithContext(() => auth.logout())
     return null
   }
 }
 
 /** Refreshes the access token, de-duplicating concurrent callers. */
-export function refreshAccessToken(): Promise<string | null> {
+export function refreshAccessToken(nuxtApp: NuxtApp): Promise<string | null> {
   if (!refreshPromise) {
-    refreshPromise = performRefresh().finally(() => {
+    refreshPromise = performRefresh(nuxtApp).finally(() => {
       refreshPromise = null
     })
   }
@@ -39,6 +48,7 @@ export function refreshAccessToken(): Promise<string | null> {
 }
 
 export function useApi() {
+  const nuxtApp = useNuxtApp()
   const config = useRuntimeConfig()
   const auth = useAuthStore()
 
@@ -60,14 +70,14 @@ export function useApi() {
       // A failed refresh call reaching here would otherwise recurse into
       // refreshing forever; there's nothing to refresh from at that point.
       if (response.url.includes('/auth/refresh')) {
-        auth.logout()
-        await navigateTo('/login')
+        nuxtApp.runWithContext(() => auth.logout())
+        await nuxtApp.runWithContext(() => navigateTo('/login'))
         return
       }
 
-      const newToken = await refreshAccessToken()
+      const newToken = await refreshAccessToken(nuxtApp)
       if (!newToken) {
-        await navigateTo('/login')
+        await nuxtApp.runWithContext(() => navigateTo('/login'))
       }
     },
   })
