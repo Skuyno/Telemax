@@ -210,6 +210,22 @@ async def list_user_chats(
     return await chats_repository.list_user_chats(db, user_id)
 
 
+async def get_chat_with_group_info(
+    db: AsyncSession, chat_id: UUID
+) -> tuple[Chat, str | None, str | None] | None:
+    """Get a chat with its group title/avatar, with no membership check.
+
+    Args:
+        db: Async database session.
+        chat_id: Id of the chat.
+
+    Returns:
+        tuple[Chat, str | None, str | None] | None: The chat paired with
+            its group title and avatar_url, or None if it doesn't exist.
+    """
+    return await chats_repository.get_chat_with_group_info(db, chat_id)
+
+
 async def get_last_messages(
     db: AsyncSession, chat_ids: Sequence[UUID]
 ) -> dict[UUID, Message]:
@@ -291,7 +307,44 @@ def build_message_created_payload(
         "reply_to_message_id": (
             str(msg.reply_to_message_id) if msg.reply_to_message_id else None
         ),
+        "voice_duration_seconds": msg.voice_duration_seconds,
     }
+
+
+_MAX_VOICE_DURATION_SECONDS = 600
+
+
+def _validate_voice_fields(data: SendMessageRequest) -> None:
+    """Check that `kind` and the voice-only fields are a consistent combination.
+
+    Args:
+        data: The message payload to validate.
+
+    Raises:
+        HTTPException: 400 if `kind="voice"` without exactly one attachment
+            or a sane `voice_duration_seconds`, or if `voice_duration_seconds`
+            is given for a plain text message.
+    """
+    if data.kind == "voice":
+        if len(data.attachment_file_ids) != 1:
+            raise HTTPException(
+                status_code=400,
+                detail="a voice message must have exactly one attachment",
+            )
+        if (
+            data.voice_duration_seconds is None
+            or data.voice_duration_seconds > _MAX_VOICE_DURATION_SECONDS
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="voice_duration_seconds is required and must be "
+                f"at most {_MAX_VOICE_DURATION_SECONDS} seconds",
+            )
+    elif data.voice_duration_seconds is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="voice_duration_seconds is only valid for kind=\"voice\"",
+        )
 
 
 async def send_message(
@@ -314,15 +367,18 @@ async def send_message(
             everyone — the only way a message lands there is a broadcast,
             see broadcast_message below, never this endpoint); 400 if
             `reply_to_message_id` names a service message (replies to
-            server-authored messages aren't meaningful). 404 if
-            `reply_to_message_id` doesn't name an existing, non-deleted
-            message in this same chat.
+            server-authored messages aren't meaningful), or if `kind`/
+            `voice_duration_seconds`/attachment count are an inconsistent
+            combination for a voice message. 404 if `reply_to_message_id`
+            doesn't name an existing, non-deleted message in this same chat.
     """
     await _require_membership(db, chat_id, user_id)
 
     chat = await chats_repository.get_chat(db, chat_id)
     if chat is not None and chat.type == "notifications":
         raise HTTPException(status_code=403, detail="this chat is read-only")
+
+    _validate_voice_fields(data)
 
     if data.reply_to_message_id is not None:
         replied_to = await chats_repository.get_message(
@@ -344,6 +400,8 @@ async def send_message(
         data.body,
         data.client_msg_id,
         reply_to_message_id=data.reply_to_message_id,
+        kind=data.kind,
+        voice_duration_seconds=data.voice_duration_seconds,
     )
 
     if msg.chat_id != chat_id or msg.body != data.body:
@@ -462,6 +520,8 @@ async def forward_messages(
             client_msg_id,
             forwarded_from_message_id=source.id,
             forwarded_from_sender_id=source.sender_id,
+            kind=source.kind,
+            voice_duration_seconds=source.voice_duration_seconds,
         )
 
         if created:
@@ -564,14 +624,17 @@ async def edit_message(
         Message: The updated message.
 
     Raises:
-        HTTPException: 400 if the message is a service message (those can
-            never be edited), 403 if the caller isn't the chat
-            member/sender, 404 if the message doesn't exist.
+        HTTPException: 400 if the message is a service or voice message
+            (neither can be edited — a voice message has no text body to
+            replace), 403 if the caller isn't the chat member/sender, 404
+            if the message doesn't exist.
     """
     await _require_membership(db, chat_id, user_id)
     message = await _get_owned_message(db, chat_id, message_id, user_id)
-    if message.kind == "service":
-        raise HTTPException(status_code=400, detail="cannot edit a service message")
+    if message.kind in ("service", "voice"):
+        raise HTTPException(
+            status_code=400, detail=f"cannot edit a {message.kind} message"
+        )
     message = await chats_repository.update_message_body(db, message, body)
 
     recipient_ids = await _get_recipient_ids(db, chat_id, exclude_user_id=user_id)

@@ -14,3 +14,6 @@ vars:
   ADMINISTRATION_URL:
     source: fixed
     value: "http://administration:8000"
+  NOTIFICATIONS_URL:
+    source: fixed
+    value: "http://notifications:8000"

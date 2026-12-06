@@ -49,7 +49,7 @@ tests/         интеграционные тесты чатов и истор�
 
 `GET /chats` отдаёт `id`, `type` (`direct`/`group`/`notifications`), `title` (`null` для direct), `avatar_url` (только для групп, иначе `null`), `last_message`, `unread_count` и `is_pinned` (личная настройка текущего пользователя, см. «Закрепление чатов» ниже). Последнее поле — число чужих сообщений, созданных позже сохранённой границы прочтения.
 
-`POST /chats/{id}/messages` и `GET /chats/{id}/messages` (а также `.../search`, `.../pinned`, `.../forward`) принимают/отдают `attachment_file_ids: list[UUID]` — id файлов из **file-orchestrator**, прикреплённых к сообщению (см. раздел «Вложения» ниже), и несут `kind` (`"text"`/`"service"`), `reply_to_message_id`, `forwarded_from_message_id`/`forwarded_from_sender_id` и, для служебных сообщений, `service_action`/`service_target_message_id` (см. «Ответы, пересылка и служебные сообщения» ниже).
+`POST /chats/{id}/messages` и `GET /chats/{id}/messages` (а также `.../search`, `.../pinned`, `.../forward`) принимают/отдают `attachment_file_ids: list[UUID]` — id файлов из **file-orchestrator**, прикреплённых к сообщению (см. раздел «Вложения» ниже), и несут `kind` (`"text"`/`"service"`/`"voice"`), `reply_to_message_id`, `forwarded_from_message_id`/`forwarded_from_sender_id`, `voice_duration_seconds` (только для голосовых) и, для служебных сообщений, `service_action`/`service_target_message_id` (см. «Ответы, пересылка и служебные сообщения» и «Голосовые сообщения» ниже).
 
 Точные схемы доступны по `/docs` и `/openapi.json`. Все пользовательские маршруты ожидают внутренний заголовок `X-User-Id` от API Gateway.
 
@@ -58,6 +58,16 @@ tests/         интеграционные тесты чатов и истор�
 - **Ответ** — `POST /chats/{id}/messages` с `reply_to_message_id`: должен существовать именно в этом чате и не быть удалён или служебным (`404`/`400`), иначе ничего особого не проверяется. Это живая ссылка (не снэпшот) — если ответ не удалят вместе с оригиналом, превью должно подтягивать актуальный текст оригинала.
 - **Пересылка** — `POST /chats/{id}/messages/forward`, `{source_chat_id, source_message_ids: [...], client_msg_id}`. Нужно членство и в исходном, и в целевом чате. Все id должны существовать в `source_chat_id`, не быть удалёнными и не быть служебными — иначе `400`/`404` и **ничего не пересылается** (всё-или-ничего). Пересланные копии независимы от оригиналов (своя строка, скопированные `body`/вложения; `forwarded_from_sender_id` — снэпшот на момент пересылки) и возвращаются в том порядке, в котором исходные сообщения шли в исходном чате, а не в порядке id в запросе. Один `client_msg_id` покрывает всю пачку: каждое пересланное сообщение получает свой собственный `client_msg_id`, детерминированно выведенный из батчевого (`uuid5`), так что повтор того же запроса идемпотентен.
 - **Массовое удаление** — `POST /chats/{id}/messages/delete`, `{message_ids: [...]}` (1–100). Все сообщения должны принадлежать этому чату и отправителю — иначе `403`/`404` и ничего не удаляется. События `chat.message.deleted` публикуются по одному на сообщение, как при обычном удалении.
+
+### Голосовые сообщения
+
+`POST /chats/{id}/messages` с `kind: "voice"` вместо текстового. Сами байты записи загружаются обычным путём через **file-orchestrator** (как любое вложение — отдельного эндпоинта для голосовых нет), а это сообщение лишь ссылается на уже загруженный файл и несёт метаданные:
+
+- `attachment_file_ids` — обязан содержать **ровно один** id (голосовое сообщение — это ровно одна запись, не несколько файлов сразу);
+- `voice_duration_seconds` — обязателен, длительность в секундах, до `600` (10 минут) включительно; сервер не декодирует аудио и не проверяет, что реальная длительность файла совпадает — значение берётся с доверием от клиента (который и делал запись через `MediaRecorder`);
+- `body` обычно пустой — текста у голосового сообщения нет.
+
+Нарушение любого из условий — `400`. Голосовое сообщение нельзя отредактировать (`PATCH` на него — `400`, заменять там нечего), но можно удалить, закрепить, переслать и сделать целью ответа — как у обычного. При пересылке `kind`/`voice_duration_seconds` копируются в новое сообщение, так что оно остаётся голосовым и в целевом чате. Волну/waveform сервер не считает и не хранит — это целиком на фронте (там уже есть похожий код для проигрывателя обычных аудио-вложений, см. `AudioPlayer.vue` на фронте).
 - **Закрепление «для всех» пишет служебное сообщение** в историю чата: `kind: "service"`, `service_action: "message_pinned"`, `service_target_message_id` — id закреплённого сообщения, `sender_id` — кто закрепил. Оно реально хранится и отдаётся как обычное сообщение (в том числе как `last_message` в `GET /chats`), рассылается тем же `chat.message.created`. Закрепление «только для себя» и открепление (в обоих scope) служебных сообщений не создают — как в Telegram. Служебные сообщения нельзя редактировать, нельзя указать как `reply_to_message_id`, нельзя использовать как источник пересылки (`400` во всех трёх случаях).
 
 ### Закрепление чатов и сообщений
@@ -104,6 +114,8 @@ DELETE /chats/{id}/members/{user_id}
 | `GET /internal/users/{user_id}/chat-peers` | ws-gateway | Id всех, с кем у пользователя есть общий чат (для presence-снапшота) |
 | `GET /internal/chats/{chat_id}/members/{user_id}` | file-orchestrator | Состоит ли пользователь в чате (авторизация загрузки/скачивания файла) |
 | `GET /internal/chats/{chat_id}/members` | file-orchestrator | Id всех участников чата (кому разослать `file.upload.progress`/`.completed` по WS) |
+| `GET /internal/chats/{chat_id}` | notifications | Тип/название/аватар чата без проверки членства (для push-уведомления о фоновом событии) |
+| `GET /internal/chats/{chat_id}/settings/{user_id}` | notifications | Замьючен ли этот чат у этого пользователя (перед отправкой push) |
 
 ### Непрочитанные сообщения и отметка о прочтении
 
@@ -132,7 +144,7 @@ DELETE /chats/{id}/members/{user_id}
 - **Identity Service** проверяет существование второго участника личного диалога и пакетно проверяет приглашённых в группу через `GET /users?ids=...`.
 - **File Orchestrator** проверяет `attachment_file_ids` при отправке сообщения (`POST /internal/files/validate`) и, наоборот, вызывает этот сервис (`GET /internal/chats/{id}/members[/{user_id}]`), чтобы авторизовать доступ к файлу и разослать прогресс загрузки нужным участникам чата.
 - **SeaweedFS** хранит байты аватаров групп напрямую (без file-orchestrator) — тот же filer HTTP API, что и у аватаров пользователей в identity, просто с другим ключом (`chat-avatars/{chat_id}` вместо `avatars/{user_id}`).
-- **NATS JetStream** — общий с file-orchestrator стрим `CHATS`, `subjects=["chat.>", "file.upload.>"]` (оба сервиса обеспечивают этот список через `add_stream`/`update_stream`). Communication публикует `chat.message.created`, `.updated`, `.deleted`, `.read`, `.typing` и `chat.sync_required`; `file.upload.>` публикует file-orchestrator.
+- **NATS JetStream** — общий с file-orchestrator и notifications стрим `CHATS`, `subjects=["chat.>", "file.upload.>"]` (все сервисы обеспечивают этот список через `add_stream`/`update_stream`). Communication публикует `chat.message.created`, `.updated`, `.deleted`, `.read`, `.typing` и `chat.sync_required`; `file.upload.>` публикует file-orchestrator. **notifications** подписан на `chat.message.created` (отдельный durable-консьюмер `"notifications"`, не конкурирует с file-orchestrator за те же сообщения) — решает, нужен ли push офлайн-получателям, и вызывает `GET /internal/chats/{id}` и `GET /internal/chats/{id}/settings/{user_id}` отсюда перед отправкой.
 
 Все события несут `chat_id` и `recipient_ids` (кому доставить); конкретные поля зависят от типа (`id`/`body`/`created_at` для created/updated, `last_read_message_id` для read, `attachment_file_ids` дополнительно для deleted и т.д.) — точный набор полей на конкретный subject смотрите в `app/chats/service.py`. **WS Gateway не пересылает эти события как есть** — `internal/ws/hub.go` разбирает subject и заворачивает каждое в свой конверт `{type, data}` для клиента; см. README `ws-gateway`.
 

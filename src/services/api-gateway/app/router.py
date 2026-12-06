@@ -68,6 +68,8 @@ def resolve_target(path: str) -> str:
         return settings.communication_url
     if segment == "files":
         return settings.file_orchestrator_url
+    if segment == "push":
+        return settings.notifications_url
     raise HTTPException(status_code=404)
 
 

@@ -34,6 +34,32 @@ async def get_chat(db: AsyncSession, chat_id: UUID) -> Chat | None:
     return await db.get(Chat, chat_id)
 
 
+async def get_chat_with_group_info(
+    db: AsyncSession, chat_id: UUID
+) -> tuple[Chat, str | None, str | None] | None:
+    """Fetch a chat by id with its group title/avatar, with no membership check.
+
+    For internal, trusted callers (e.g. the notifications service building
+    a push payload) that need display info but have no logged-in user to
+    scope a `list_user_chats`-style query by.
+
+    Args:
+        db: Async database session.
+        chat_id: Id of the chat.
+
+    Returns:
+        tuple[Chat, str | None, str | None] | None: The chat paired with
+            its group title and avatar_url (both None for non-group
+            chats), or None if the chat doesn't exist.
+    """
+    result = await db.execute(
+        select(Chat, GroupChat.title, GroupChat.avatar_url)
+        .outerjoin(GroupChat, GroupChat.chat_id == Chat.id)
+        .where(Chat.id == chat_id)
+    )
+    return result.one_or_none()
+
+
 async def get_notifications_chat(db: AsyncSession, user_id: UUID) -> Chat | None:
     """Look up a user's personal "Уведомления" chat, if it exists yet.
 
@@ -271,6 +297,7 @@ async def create_message(
     kind: str = "text",
     service_action: str | None = None,
     service_target_message_id: UUID | None = None,
+    voice_duration_seconds: int | None = None,
 ) -> tuple[Message, bool]:
     """Create a new message or return an existing one if client_msg_id is duplicated.
 
@@ -290,6 +317,8 @@ async def create_message(
             message (e.g. "message_pinned").
         service_target_message_id: Id of the message a service message is
             about, if any.
+        voice_duration_seconds: Length of the recording, only for a voice
+            message.
 
     Doesn't commit — callers that also need to attach files in the same
     request (e.g. `send_message`) do that first and commit once at the
@@ -312,6 +341,7 @@ async def create_message(
         kind=kind,
         service_action=service_action,
         service_target_message_id=service_target_message_id,
+        voice_duration_seconds=voice_duration_seconds,
     )
     try:
         async with db.begin_nested():

@@ -1,5 +1,6 @@
 """Schemas for internal service endpoints."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -44,6 +45,26 @@ class BroadcastResponse(BaseModel):
     """How many users a broadcast was actually sent to."""
 
     recipient_count: int
+
+
+class ChatInfoResponse(BaseModel):
+    """A chat's basic display info, for services that don't share its DB.
+
+    Used by the notifications service to build a push notification's
+    title/icon without needing a user-scoped `GET /chats` call (it acts on
+    behalf of a background event, not a logged-in request).
+    """
+
+    id: UUID
+    type: Literal["direct", "group", "notifications"]
+    title: str | None
+    avatar_url: str | None
+
+
+class ChatNotificationSettingsResponse(BaseModel):
+    """Whether a specific user has muted a specific chat."""
+
+    notifications_muted: bool
 
 
 class FileAccessResponse(BaseModel):

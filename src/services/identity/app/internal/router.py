@@ -13,6 +13,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_async_db
+from app.settings import service as settings_service
+from app.settings.schemas import UserSettingsResponse
 from app.users import repository as users_repository
 from app.users import service as users_service
 from app.users.schemas import (
@@ -190,6 +192,27 @@ async def change_role(
     """
     account = await users_service.change_role(db, caller_id, account_id, data.role)
     return UserResponse.model_validate(account)
+
+
+@router.get("/users/{user_id}/settings")
+async def get_user_settings(
+    user_id: UUID, db: AsyncSession = Depends(get_async_db)
+) -> UserSettingsResponse:
+    """Look up a user's own settings (e.g. notifications_enabled).
+
+    Used by the notifications service to check whether a user wants push
+    notifications at all before sending one — created with defaults on
+    first access, same as the self-service `GET /me/settings`.
+
+    Args:
+        user_id: Id of the user.
+        db: Async database session.
+
+    Returns:
+        UserSettingsResponse: The user's settings.
+    """
+    settings = await settings_service.get_or_create_settings(db, user_id)
+    return UserSettingsResponse.model_validate(settings)
 
 
 @router.get("/accounts")

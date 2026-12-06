@@ -117,3 +117,23 @@ async def list_pinned_chat_ids(db: AsyncSession, user_id: UUID) -> dict[UUID, da
         dict[UUID, datetime]: `pinned_at` per pinned chat id.
     """
     return await settings_repository.list_pinned_chat_ids(db, user_id)
+
+
+async def is_muted(db: AsyncSession, chat_id: UUID, user_id: UUID) -> bool:
+    """Check whether a user has muted a chat, with no membership check.
+
+    For internal, trusted callers only (e.g. the notifications service
+    deciding whether to push for a message) — unlike every other function
+    here, this never creates a settings row: no row simply means "not
+    muted" (the column's own default), so there's nothing to create.
+
+    Args:
+        db: Async database session.
+        chat_id: Id of the chat.
+        user_id: Id of the user.
+
+    Returns:
+        bool: True if the user has muted this chat.
+    """
+    settings = await settings_repository.get_chat_settings(db, chat_id, user_id)
+    return settings is not None and settings.notifications_muted
