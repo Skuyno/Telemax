@@ -74,7 +74,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
         class="search__result"
         @click="emit('jump', result)"
       >
-        <span class="search__result-body">{{ result.body }}</span>
+        <span class="search__result-body">{{ messagePreview(result.body, result.kind) }}</span>
         <span class="search__result-time">{{ formatMessageTime(result.createdAt) }}</span>
       </button>
       <p v-if="isSearching" class="search__note">Ищем…</p>

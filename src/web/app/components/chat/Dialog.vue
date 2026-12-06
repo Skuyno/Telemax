@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Chat, Message, PinScope } from '~/types/chat'
+import type { Chat, Message, PinScope, VoiceMessageInput } from '~/types/chat'
 import { dayKey, formatDateSeparator } from '~/utils/chatTime'
 
 const props = defineProps<{
@@ -14,7 +14,7 @@ const emit = defineEmits<{ back: []; loadOlder: []; typing: [] }>()
 
 const auth = useAuthStore()
 const chatStore = useChatStore()
-const { editMessage, deleteMessage, deleteMessages, loadUntil, pinMessage, unpinMessage } =
+const { sendMessage, editMessage, deleteMessage, deleteMessages, loadUntil, pinMessage, unpinMessage } =
   useChats()
 
 const composer = ref<{ reset: () => void; focus: () => void } | null>(null)
@@ -242,7 +242,7 @@ function onForwarded(chatId: string) {
 
 function previewText(message: Message) {
   if (message.isDeleted) return 'Сообщение удалено'
-  return message.body || 'Вложение'
+  return messagePreview(message.body, message.kind) || 'Вложение'
 }
 
 function quoteFor(message: Message) {
@@ -289,7 +289,7 @@ const menuItems = computed(() => {
     pinnedIds.value.has(message.id)
       ? { key: 'unpin', label: 'Открепить' }
       : { key: 'pin', label: 'Закрепить' },
-    ...(own && message.body ? [{ key: 'edit', label: 'Изменить' }] : []),
+    ...(own && message.body && message.kind !== 'voice' ? [{ key: 'edit', label: 'Изменить' }] : []),
     ...(own ? [{ key: 'remove', label: 'Удалить' }] : []),
   ]
 })
@@ -425,7 +425,17 @@ async function onSubmit(text: string, attachmentIds: string[]) {
   }
 }
 
+async function sendVoice(chatId: string, voice: VoiceMessageInput) {
+  if (chatId !== props.chat.id || isSending.value || editing.value) {
+    throw new Error('Не удалось отправить голосовое сообщение')
+  }
+  const replyId = replyingTo.value?.id ?? null
+  await sendMessage(chatId, '', [], replyId, voice)
+  if (chatId === props.chat.id && replyingTo.value?.id === replyId) replyingTo.value = null
+}
+
 function startEdit(message: Message) {
+  if (message.kind === 'voice') return
   replyingTo.value = null
   editing.value = message
   sendError.value = ''
@@ -763,6 +773,7 @@ watch(
       :chat-id="chat.id"
       :editing="editing"
       :reply-to="replyPreview"
+      :send-voice="sendVoice"
       :busy="isSending"
       @submit="onSubmit"
       @cancel-edit="cancelEdit"

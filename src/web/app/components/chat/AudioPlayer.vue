@@ -34,7 +34,14 @@ async function decodePeaks(src: string): Promise<number[] | null> {
 </script>
 
 <script setup lang="ts">
-const props = defineProps<{ fileId: string; src: string; name: string; size: number; own: boolean }>()
+const props = defineProps<{
+  fileId: string
+  src: string
+  name?: string
+  size: number
+  own: boolean
+  voiceDuration?: number
+}>()
 
 const emit = defineEmits<{ error: [] }>()
 
@@ -42,10 +49,11 @@ const audio = ref<HTMLAudioElement | null>(null)
 
 const isPlaying = ref(false)
 const currentTime = ref(0)
-const duration = ref(0)
+const mediaDuration = ref(0)
+const duration = computed(() => mediaDuration.value || props.voiceDuration || 0)
 const peaks = ref<number[] | null>(null)
 
-const progress = computed(() => (duration.value ? currentTime.value / duration.value : 0))
+const progress = computed(() => (duration.value ? Math.min(currentTime.value / duration.value, 1) : 0))
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds)) return '0:00'
@@ -80,7 +88,7 @@ function onEnded() {
 
 function onLoadedMetadata() {
   const seconds = audio.value?.duration ?? 0
-  if (Number.isFinite(seconds)) duration.value = seconds
+  if (Number.isFinite(seconds)) mediaDuration.value = seconds
 }
 
 function seekTo(fraction: number) {
@@ -108,18 +116,20 @@ function onWaveKeydown(event: KeyboardEvent) {
 }
 
 watch(
-  () => props.fileId,
-  async (id) => {
+  () => [props.fileId, props.src] as const,
+  async ([id, src], _previous, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
     peaks.value = null
     if (props.size > WAVE_MAX_BYTES) return
     let pending = peaksCache.get(id)
     if (!pending) {
-      pending = decodePeaks(props.src)
+      pending = decodePeaks(src)
       peaksCache.set(id, pending)
     }
     const loaded = await pending
-    if (!loaded) peaksCache.delete(id)
-    if (props.fileId === id) peaks.value = loaded
+    if (!loaded && peaksCache.get(id) === pending) peaksCache.delete(id)
+    if (active) peaks.value = loaded
   },
   { immediate: true },
 )
@@ -129,6 +139,7 @@ watch(
   () => {
     isPlaying.value = false
     currentTime.value = 0
+    mediaDuration.value = 0
   },
 )
 
@@ -138,7 +149,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="audio" :class="{ 'is-own': own, 'is-playing': isPlaying }">
+  <div class="audio" :class="{ 'is-own': own, 'is-playing': isPlaying, 'audio--voice': voiceDuration !== undefined }">
     <audio
       ref="audio"
       :src="src"
@@ -155,7 +166,7 @@ onBeforeUnmount(() => {
     <button
       type="button"
       class="audio__play"
-      :aria-label="isPlaying ? 'Пауза' : 'Слушать'"
+      :aria-label="isPlaying ? 'Пауза' : voiceDuration !== undefined ? 'Слушать голосовое сообщение' : 'Слушать'"
       @click="toggle"
     >
       <svg v-if="isPlaying" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -175,7 +186,7 @@ onBeforeUnmount(() => {
         aria-label="Перемотка"
         :aria-valuemin="0"
         :aria-valuemax="Math.round(duration)"
-        :aria-valuenow="Math.round(currentTime)"
+        :aria-valuenow="Math.round(Math.min(currentTime, duration))"
         :aria-valuetext="formatTime(currentTime)"
         :style="{ '--played': `${progress * 100}%` }"
         @click="onWaveClick"
@@ -196,11 +207,11 @@ onBeforeUnmount(() => {
         <span class="audio__time">
           {{ isPlaying || currentTime ? formatTime(currentTime) : formatTime(duration) }}
         </span>
-        <span v-if="name !== 'Файл'" class="audio__name">{{ name }}</span>
+        <span v-if="name && name !== 'Файл'" class="audio__name">{{ name }}</span>
       </div>
     </div>
 
-    <a class="audio__download" :href="src" :download="name" aria-label="Скачать" title="Скачать">
+    <a v-if="name" class="audio__download" :href="src" :download="name" aria-label="Скачать" title="Скачать">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M12 4v11" />
         <path d="M7.5 11.5 12 16l4.5-4.5" />
@@ -225,6 +236,19 @@ onBeforeUnmount(() => {
 .audio.is-own {
   background: rgba(11, 18, 54, 0.12);
   color: var(--color-ink);
+}
+
+.audio--voice {
+  width: 248px;
+  border-radius: var(--chat-radius-lg);
+}
+
+.audio--voice .audio__wave {
+  gap: 1px;
+}
+
+.audio--voice .audio__bar {
+  min-width: 1px;
 }
 
 .audio audio {

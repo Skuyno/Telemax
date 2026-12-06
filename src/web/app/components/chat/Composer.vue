@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { Message, PendingUpload } from '~/types/chat'
+import type { Message, PendingUpload, VoiceMessageInput } from '~/types/chat'
 
 const props = defineProps<{
   chatId: string
   editing: Message | null
   replyTo?: { id: string; authorName: string; body: string } | null
   busy?: boolean
+  sendVoice: (chatId: string, voice: VoiceMessageInput) => Promise<void>
 }>()
 
 const emit = defineEmits<{
@@ -21,6 +22,7 @@ const draft = ref('')
 const uploads = ref<PendingUpload[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 const messageInput = ref<HTMLTextAreaElement | null>(null)
+const voiceActive = ref(false)
 
 const isUploading = computed(() => uploads.value.some((item) => !item.fileId && !item.error))
 const readyAttachmentIds = computed(() =>
@@ -81,11 +83,15 @@ function resizeInput() {
 }
 
 watch(draft, () => nextTick(resizeInput))
+watch(voiceActive, (active) => {
+  if (!active) nextTick(resizeInput)
+})
 
 watch(
   () => props.editing,
   (message) => {
     if (!message) return
+    voiceActive.value = false
     uploads.value = []
     draft.value = message.body
     focus()
@@ -101,7 +107,10 @@ watch(
 
 watch(
   () => props.chatId,
-  () => reset(),
+  () => {
+    voiceActive.value = false
+    reset()
+  },
 )
 
 onMounted(() => resizeInput())
@@ -235,6 +244,7 @@ function onEscape() {
     </div>
 
     <footer class="bar">
+      <template v-if="!voiceActive">
       <button
         type="button"
         class="tool"
@@ -262,6 +272,7 @@ function onEscape() {
       />
 
       <button
+        v-if="editing || draft.trim() || uploads.length"
         type="button"
         class="send"
         :aria-label="editing ? 'Сохранить изменения' : 'Отправить'"
@@ -282,6 +293,15 @@ function onEscape() {
           <path d="M3 20.5 21.5 12 3 3.5l3.4 7.2 8.6 1.3-8.6 1.3z" />
         </svg>
       </button>
+      </template>
+      <ChatVoiceRecorder
+        v-if="!editing && (voiceActive || (!draft.trim() && !uploads.length))"
+        :key="chatId"
+        v-model:active="voiceActive"
+        :chat-id="chatId"
+        :send="sendVoice"
+        :disabled="busy"
+      />
     </footer>
   </div>
 </template>
