@@ -18,6 +18,7 @@ function nameFromDisposition(header: string | null): string {
 }
 
 export function useFiles() {
+  const nuxtApp = useNuxtApp()
   const api = useApi()
   const config = useRuntimeConfig()
   const auth = useAuthStore()
@@ -56,7 +57,7 @@ export function useFiles() {
           // XHR bypasses useApi's ofetch instance (needed for upload
           // progress events), so it doesn't get the refresh-and-retry
           // handling for free — redone here, once, for this one request.
-          const newToken = await refreshAccessToken()
+          const newToken = await refreshAccessToken(nuxtApp)
           if (newToken) {
             uploadFile(chatId, file, onProgress, true).then(resolve, reject)
           } else {

@@ -62,7 +62,11 @@ export function useChats() {
 
   async function loadChats() {
     const me = chatStore.meId
-    if (!me) return
+    if (!me) {
+      chatStore.isLoadingChats = false
+      chatStore.chatsError = 'Не удалось загрузить профиль. Обновите страницу.'
+      return
+    }
 
     chatStore.isLoadingChats = true
     chatStore.chatsError = ''
