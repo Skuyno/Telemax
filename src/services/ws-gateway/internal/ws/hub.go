@@ -51,6 +51,7 @@ type InboundEvent struct {
 	ForwardedFromMessageID string   `json:"forwarded_from_message_id"`
 	ForwardedFromSenderID  string   `json:"forwarded_from_sender_id"`
 	ReplyToMessageID       string   `json:"reply_to_message_id"`
+	VoiceDurationSeconds   *int     `json:"voice_duration_seconds"`
 
 	FileID        string `json:"file_id"`
 	UploaderID    string `json:"uploader_id"`
@@ -72,6 +73,7 @@ type MessageData struct {
 	ForwardedFromMessageID *string  `json:"forwarded_from_message_id,omitempty"`
 	ForwardedFromSenderID  *string  `json:"forwarded_from_sender_id,omitempty"`
 	ReplyToMessageID       *string  `json:"reply_to_message_id,omitempty"`
+	VoiceDurationSeconds   *int     `json:"voice_duration_seconds,omitempty"`
 }
 
 type MessageDeletedData struct {
@@ -410,6 +412,7 @@ func buildOutboundEvent(subject string, event InboundEvent) (OutboundEvent, bool
 				ForwardedFromMessageID: forwardedFromMessageID,
 				ForwardedFromSenderID:  forwardedFromSenderID,
 				ReplyToMessageID:       replyToMessageID,
+				VoiceDurationSeconds:   event.VoiceDurationSeconds,
 			},
 		}, true
 	case subjectMessageUpdated:

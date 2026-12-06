@@ -33,6 +33,7 @@ tests/         тесты аутентификации, токенов и пои
 | `GET /me/settings` | Настройки текущего пользователя | через API Gateway |
 | `PATCH /me/settings` | Изменить настройки (например, `notifications_enabled`, `accept_calls`) | через API Gateway |
 | `GET /internal/users/{id}` | Профиль пользователя (включая роль) | внутренний |
+| `GET /internal/users/{id}/settings` | Настройки пользователя (например, `notifications_enabled`) — для сервисов, у которых нет вошедшего пользователя (например, notifications перед отправкой push) | внутренний |
 | `GET /health/db` | Проверка подключения к БД | внутренний |
 | `POST /internal/accounts` | Создать admin- или user-аккаунт (без проверки прав — их уже проверил вызывающий) | внутренний |
 | `DELETE /internal/accounts/{id}?caller_id=...` | Удалить аккаунт (проверяет только неснимаемые инварианты — см. «Роли») | внутренний |

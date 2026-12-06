@@ -60,6 +60,22 @@ func TestBuildOutboundEvent(t *testing.T) {
 		}
 	})
 
+	t.Run("message created carries voice duration", func(t *testing.T) {
+		duration := 42
+		event := InboundEvent{
+			ID: "m4", ChatID: "c1", SenderID: "u1", Kind: "voice",
+			VoiceDurationSeconds: &duration,
+		}
+		out, ok := buildOutboundEvent(subjectMessageCreated, event)
+		if !ok {
+			t.Fatal("expected ok=true")
+		}
+		data := out.Data.(MessageData)
+		if data.VoiceDurationSeconds == nil || *data.VoiceDurationSeconds != 42 {
+			t.Fatalf("expected voice_duration_seconds=42, got %+v", data.VoiceDurationSeconds)
+		}
+	})
+
 	t.Run("message created carries service message fields", func(t *testing.T) {
 		event := InboundEvent{
 			ID: "m3", ChatID: "c1", SenderID: "u1", Body: "Сообщение закреплено.",

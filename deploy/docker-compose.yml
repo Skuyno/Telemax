@@ -89,6 +89,8 @@ services:
         condition: service_healthy
       administration:
         condition: service_healthy
+      notifications:
+        condition: service_healthy
     restart: unless-stopped
   file-orchestrator:
     build: ../src/services/file-orchestrator
@@ -120,6 +122,28 @@ services:
       nats:
         condition: service_healthy
       seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/db')\"" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+  notifications:
+    build: ../src/services/notifications
+    container_name: notifications
+    env_file: ../src/services/notifications/.env
+    depends_on:
+      db:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+      communication:
         condition: service_healthy
     healthcheck:
       test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/db')\"" ]

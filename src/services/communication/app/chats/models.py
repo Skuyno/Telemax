@@ -75,15 +75,18 @@ class Message(Base):
     # later edited, the reply preview should reflect that; if it's deleted,
     # `is_deleted` on the referenced row still tells readers so.
     reply_to_message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id"))
-    # "text" (default, a normal user message) or "service" (server-authored,
-    # e.g. "message pinned" — see app/pins/service.py). service_action/
-    # service_target_message_id are only set on a service message; sender_id
-    # on one is whoever triggered the action, not a real author.
+    # "text" (default, a normal user message), "service" (server-authored,
+    # e.g. "message pinned" — see app/pins/service.py), or "voice" (a
+    # recorded voice note — see app/chats/service.py:send_message).
+    # service_action/service_target_message_id are only set on a service
+    # message; sender_id on one is whoever triggered the action, not a
+    # real author. voice_duration_seconds is only set on a voice message.
     kind: Mapped[str] = mapped_column(String(16), default="text", server_default="text")
     service_action: Mapped[str | None] = mapped_column(String(32))
     service_target_message_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("messages.id")
     )
+    voice_duration_seconds: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
