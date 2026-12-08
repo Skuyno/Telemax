@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chats import repository as chats_repository
@@ -11,14 +11,73 @@ from app.dependencies import get_async_db
 from app.internal.schemas import (
     BroadcastRequest,
     BroadcastResponse,
+    ChatInfoResponse,
     ChatMemberIdsResponse,
     ChatMembershipResponse,
+    ChatNotificationSettingsResponse,
     ChatPeersResponse,
     FileAccessResponse,
     NotificationsChatResponse,
 )
+from app.settings import service as settings_service
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
+
+
+@router.get("/chats/{chat_id}")
+async def get_chat_info(
+    chat_id: UUID,
+    db: AsyncSession = Depends(get_async_db),
+) -> ChatInfoResponse:
+    """Get a chat's basic display info, with no membership check.
+
+    Used by the notifications service to build a push notification's
+    title/icon for a background event, where there's no logged-in user to
+    scope a normal `GET /chats` by.
+
+    Args:
+        chat_id: Id of the chat.
+        db: Async database session.
+
+    Returns:
+        ChatInfoResponse: The chat's type, title, and avatar_url.
+
+    Raises:
+        HTTPException: 404 if the chat doesn't exist.
+    """
+    context = await chats_service.get_chat_with_group_info(db, chat_id)
+    if context is None:
+        raise HTTPException(status_code=404, detail="chat not found")
+    chat, title, avatar_url = context
+    return ChatInfoResponse(
+        id=chat.id,
+        type=chat.type,
+        title="Уведомления" if chat.type == "notifications" else title,
+        avatar_url=avatar_url,
+    )
+
+
+@router.get("/chats/{chat_id}/settings/{user_id}")
+async def get_chat_notification_settings(
+    chat_id: UUID,
+    user_id: UUID,
+    db: AsyncSession = Depends(get_async_db),
+) -> ChatNotificationSettingsResponse:
+    """Check whether a user has muted a chat, with no membership check.
+
+    Used by the notifications service before pushing a new-message
+    notification for this chat to this user.
+
+    Args:
+        chat_id: Id of the chat.
+        user_id: Id of the user.
+        db: Async database session.
+
+    Returns:
+        ChatNotificationSettingsResponse: Whether the chat is muted.
+    """
+    muted = await settings_service.is_muted(db, chat_id, user_id)
+    return ChatNotificationSettingsResponse(notifications_muted=muted)
 
 
 @router.get("/users/{user_id}/chat-peers")

@@ -19,7 +19,7 @@ from app.config import settings
 from app.roles import ADMIN, MANAGEABLE_ROLES, SUPERUSER
 
 
-async def _fetch_role(user_id: UUID) -> str | None:
+async def fetch_role(user_id: UUID) -> str | None:
     """Look up a user's role via identity's internal API.
 
     Returns:
@@ -40,7 +40,7 @@ async def _require_caller_role(caller_id: UUID) -> str:
         HTTPException: 401 if the caller doesn't exist (a stale token for
             a deleted account), 403 if their role is plain "user".
     """
-    role = await _fetch_role(caller_id)
+    role = await fetch_role(caller_id)
     if role is None:
         raise HTTPException(status_code=401, detail="User not found")
     if role not in (ADMIN, SUPERUSER):
@@ -99,7 +99,7 @@ async def delete_account(caller_id: UUID, target_id: UUID) -> None:
     if target_id == caller_id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
 
-    target_role = await _fetch_role(target_id)
+    target_role = await fetch_role(target_id)
     if target_role is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
@@ -139,7 +139,7 @@ async def block_account(caller_id: UUID, target_id: UUID) -> AccountResponse:
     if target_id == caller_id:
         raise HTTPException(status_code=400, detail="Cannot block your own account")
 
-    target_role = await _fetch_role(target_id)
+    target_role = await fetch_role(target_id)
     if target_role is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
@@ -169,7 +169,7 @@ async def unblock_account(caller_id: UUID, target_id: UUID) -> AccountResponse:
     """
     caller_role = await _require_caller_role(caller_id)
 
-    target_role = await _fetch_role(target_id)
+    target_role = await fetch_role(target_id)
     if target_role is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
@@ -206,7 +206,7 @@ async def admin_reset_password(
             status_code=400, detail="Use the self-service password reset instead"
         )
 
-    target_role = await _fetch_role(target_id)
+    target_role = await fetch_role(target_id)
     if target_role is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
@@ -255,7 +255,7 @@ async def change_role(
     if target_id == caller_id:
         raise HTTPException(status_code=400, detail="Cannot change your own role")
 
-    target_role = await _fetch_role(target_id)
+    target_role = await fetch_role(target_id)
     if target_role is None:
         raise HTTPException(status_code=404, detail="Account not found")
 

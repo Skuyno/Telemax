@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import type { Attachment } from '~/types/chat'
 
-const props = defineProps<{ fileId: string; own: boolean }>()
+const props = defineProps<{ fileId: string; own: boolean; voiceDuration?: number }>()
 
 const { getAttachmentInfo, refreshStreamUrl } = useFiles()
 
 const attachment = ref<Attachment | null>(null)
 const failed = ref(false)
+let retriedVoiceSource = false
 
 watch(
   () => props.fileId,
   async (id) => {
     attachment.value = null
     failed.value = false
+    retriedVoiceSource = false
     const loaded = await getAttachmentInfo(id)
     if (props.fileId !== id) return
     attachment.value = loaded
@@ -34,10 +36,22 @@ function onMetadata(event: Event) {
 
 async function onSourceError() {
   const current = attachment.value
-  if (!current || current.url.startsWith('blob:')) return
+  if (!current) return
+  if (props.voiceDuration !== undefined && (retriedVoiceSource || current.url.startsWith('blob:'))) {
+    attachment.value = null
+    failed.value = true
+    return
+  }
+  if (current.url.startsWith('blob:')) return
+  if (props.voiceDuration !== undefined) retriedVoiceSource = true
 
-  const url = await refreshStreamUrl(props.fileId).catch(() => '')
-  if (url && attachment.value) attachment.value = { ...attachment.value, url }
+  const url = await refreshStreamUrl(current.id).catch(() => '')
+  if (attachment.value !== current) return
+  if (url && url !== current.url) attachment.value = { ...current, url }
+  else if (props.voiceDuration !== undefined) {
+    attachment.value = null
+    failed.value = true
+  }
 }
 
 const isImage = computed(() => attachment.value?.type.startsWith('image/') ?? false)
@@ -65,8 +79,16 @@ function formatSize(bytes: number): string {
 </script>
 
 <template>
+  <ChatVoiceMessage
+    v-if="attachment && voiceDuration !== undefined"
+    :attachment="attachment"
+    :duration="voiceDuration"
+    :own="own"
+    @error="onSourceError"
+  />
+
   <button
-    v-if="attachment && isImage"
+    v-else-if="attachment && isImage"
     type="button"
     class="media"
     aria-label="Открыть картинку"
@@ -134,7 +156,7 @@ function formatSize(bytes: number): string {
   </a>
 
   <span v-else-if="failed" class="file is-broken" :class="{ 'is-own': own }">
-    Файл недоступен
+    {{ voiceDuration === undefined ? 'Файл недоступен' : 'Голосовое сообщение недоступно' }}
   </span>
 
   <span v-else class="loading" :class="{ 'is-own': own }" aria-label="Загружаем файл" />

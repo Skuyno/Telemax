@@ -26,7 +26,7 @@ Gateway подписан на `chat.message.*`, `chat.sync_required` и `file.up
 
 | Subject | `type` в конверте | `data` |
 |---|---|---|
-| `chat.message.created` | `message.created` | `message_id, chat_id, sender_id, body, created_at`, плюс `kind`, `reply_to_message_id`, `forwarded_from_message_id`, `forwarded_from_sender_id`, `service_action`, `service_target_message_id` (последние четыре — указатели, `omitempty`: отсутствуют в JSON, если сообщение обычное) |
+| `chat.message.created` | `message.created` | `message_id, chat_id, sender_id, body, created_at`, плюс `kind`, `reply_to_message_id`, `forwarded_from_message_id`, `forwarded_from_sender_id`, `service_action`, `service_target_message_id`, `voice_duration_seconds` (все кроме `kind` — указатели, `omitempty`: отсутствуют в JSON, если неприменимо к этому сообщению) |
 | `chat.message.updated` | `message.updated` | то же, что и `created`, + `edited_at` (поля ответа/пересылки/служебности в payload редактирования сейчас не передаются — они не меняются при правке текста) |
 | `chat.message.deleted` | `message.deleted` | `message_id, chat_id, sender_id` (тело уже не передаётся) |
 | `chat.message.read` | `message.read` | `chat_id, user_id, last_read_message_id` |

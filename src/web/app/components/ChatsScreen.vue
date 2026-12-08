@@ -1,5 +1,7 @@
 <script setup lang="ts">
 const chatStore = useChatStore()
+const route = useRoute()
+const router = useRouter()
 const {
   loadChats,
   loadMessages,
@@ -17,6 +19,7 @@ const isNarrow = ref(false)
 const showDialogOnNarrow = ref(false)
 const messagesError = ref('')
 const isRestoring = computed(() => chatStore.isLoadingChats)
+const chatsReady = ref(false)
 let clock: ReturnType<typeof setInterval> | undefined
 
 function onTyping() {
@@ -130,9 +133,11 @@ watch(
     loadPinned(chatId).catch(() => {})
     try {
       await loadMessages(chatId)
-      markRead(chatId)
+      if (chatStore.activeChatId === chatId) markRead(chatId)
     } catch (e) {
-      messagesError.value = extractApiErrorMessage(e, 'Не удалось загрузить сообщения')
+      if (chatStore.activeChatId === chatId) {
+        messagesError.value = extractApiErrorMessage(e, 'Не удалось загрузить сообщения')
+      }
     }
   },
 )
@@ -148,8 +153,9 @@ onMounted(() => {
   // Экран монтируется заново при каждом входе — данные прошлого пользователя не должны остаться.
   chatStore.reset()
   loadChats().then(() => {
-    chatStore.restoreActiveChat()
+    if (!openChatId(route.query.openChat)) chatStore.restoreActiveChat()
     if (chatStore.activeChatId) showDialogOnNarrow.value = true
+    chatsReady.value = true
   })
   // Новые сообщения приходят сразу, без F5.
   ws.connect()
@@ -170,6 +176,25 @@ onMounted(() => {
   media.addEventListener('change', (event) => {
     isNarrow.value = event.matches
   })
+})
+
+watch([() => route.query.openChat, chatsReady], async ([requested, ready], _old, onCleanup) => {
+  const chatId = openChatId(requested)
+  if (!ready || !chatId) return
+  let obsolete = false
+  onCleanup(() => { obsolete = true })
+  if (!chatStore.chats.some((chat) => chat.id === chatId)) await loadChats()
+  if (obsolete) return
+  if (chatStore.chats.some((chat) => chat.id === chatId)) {
+    chatStore.setActiveChat(chatId)
+    onSelect()
+  } else {
+    chatStore.restoreActiveChat()
+    if (chatStore.activeChatId) onSelect()
+  }
+  const query = { ...route.query }
+  delete query.openChat
+  await router.replace({ query })
 })
 
 // Экран размонтируется при выходе из аккаунта — сокет старого пользователя закрываем.

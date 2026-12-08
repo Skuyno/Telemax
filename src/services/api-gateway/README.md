@@ -17,12 +17,21 @@ app/
 | Пути | Сервис | Авторизация |
 |---|---|---|
 | `/auth/register`, `/auth/login`, `/auth/refresh` | Identity | публичные |
-| `/me`, `/users...` | Identity | access JWT |
+| `/me...`, `/users...`, `/password...` | Identity | access JWT |
+| `/admin...` | Administration | access JWT |
 | `/chats...` | Communication | access JWT |
+| `/files...` | File Orchestrator | access JWT, кроме GET со `sig`+`exp` (см. ниже) |
+| `/push...` | Notifications | access JWT, кроме `GET /push/vapid-public-key` (см. ниже) |
 
-Для маршрутов, требующих авторизации, Gateway проверяет подпись, срок действия и `type=access` JWT, затем добавляет `X-User-Id`. Downstream-сервисы доверяют этому заголовку и не должны быть доступны напрямую извне.
+Первый сегмент пути определяет целевой сервис (`resolve_target` в `app/router.py`) — неизвестный сегмент отвечает `404`.
 
-Прокси сейчас поддерживает `GET` и `POST`. Маршрут скрыт из OpenAPI, поэтому `/docs` Gateway не является общей документацией всех сервисов.
+Для маршрутов, требующих авторизации, Gateway проверяет подпись, срок действия и `type=access` JWT, затем добавляет `X-User-Id`; `Authorization` вышестоящему сервису не передаётся. Downstream-сервисы доверяют этому заголовку и не должны быть доступны напрямую извне.
+
+Два исключения, где `X-User-Id` не добавляется и JWT не требуется:
+- `GET /files/{id}?sig=...&exp=...` — подписанная file-orchestrator ссылка (для `<video>`/`<audio> src`, который не может приложить заголовок); подпись проверяет сам file-orchestrator.
+- `GET /push/vapid-public-key` — публичный VAPID-ключ, не привязан к пользователю.
+
+Прокси поддерживает `GET`, `POST`, `PUT`, `PATCH`, `DELETE` и потоково передаёт тело запроса/ответа в обе стороны (не буферизует целиком — важно для больших файлов и `Range`-запросов к аудио/видео). Маршрут скрыт из OpenAPI, поэтому `/docs` Gateway не является общей документацией всех сервисов.
 
 ## Конфигурация
 
@@ -32,6 +41,9 @@ app/
 | `JWT_ALGORITHM` | нет | `HS256` | Допустимый алгоритм JWT |
 | `IDENTITY_URL` | нет | `http://identity:8000` | Адрес Identity Service |
 | `COMMUNICATION_URL` | нет | `http://communication:8000` | Адрес Communication Service |
+| `FILE_ORCHESTRATOR_URL` | нет | `http://file-orchestrator:8000` | Адрес File Orchestrator Service |
+| `ADMINISTRATION_URL` | нет | `http://administration:8000` | Адрес Administration Service |
+| `NOTIFICATIONS_URL` | нет | `http://notifications:8000` | Адрес Notifications Service |
 
 Пример находится в `.env.example`.
 

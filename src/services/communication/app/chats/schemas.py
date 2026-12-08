@@ -29,9 +29,10 @@ class MessagePreview(BaseModel):
     body: str
     sender_id: UUID
     created_at: datetime
-    kind: Literal["text", "service"] = "text"
+    kind: Literal["text", "service", "voice"] = "text"
     service_action: str | None = None
     service_target_message_id: UUID | None = None
+    voice_duration_seconds: int | None = None
 
 
 class ChatResponse(BaseModel):
@@ -59,12 +60,22 @@ class ChatMembersResponse(BaseModel):
 
 
 class SendMessageRequest(BaseModel):
-    """Message request."""
+    """Message request.
+
+    `kind="voice"` marks this as a voice message rather than plain text:
+    `attachment_file_ids` must then contain exactly one already-uploaded
+    audio file, and `voice_duration_seconds` must be given (the recording's
+    length, for the player UI — it isn't derived from the audio file
+    server-side). "service" is never accepted from a client — those are
+    only ever created internally (see app/pins/service.py).
+    """
 
     body: str
     client_msg_id: UUID
     attachment_file_ids: list[UUID] = Field(default_factory=list)
     reply_to_message_id: UUID | None = None
+    kind: Literal["text", "voice"] = "text"
+    voice_duration_seconds: int | None = Field(default=None, gt=0)
 
 
 class EditMessageRequest(BaseModel):
@@ -95,9 +106,10 @@ class MessageResponse(BaseModel):
     forwarded_from_message_id: UUID | None = None
     forwarded_from_sender_id: UUID | None = None
     reply_to_message_id: UUID | None = None
-    kind: Literal["text", "service"] = "text"
+    kind: Literal["text", "service", "voice"] = "text"
     service_action: str | None = None
     service_target_message_id: UUID | None = None
+    voice_duration_seconds: int | None = None
 
 
 _MAX_BULK_MESSAGE_IDS = 100

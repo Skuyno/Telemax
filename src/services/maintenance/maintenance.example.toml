@@ -1,0 +1,45 @@
+# Use the EXISTING Compose project name, not a new name for this installation.
+deployment = "telemax"
+repo_root = "/srv/telemax"
+
+# Dedicated private directory, outside the repository. All callers must use
+# the same config/state directory, including a future API and CI integration.
+state_dir = "/var/lib/telemax-maintenance"
+
+# BACKUP STOPS APPLICATION CONTAINERS. Enable only after reviewing the README.
+# Use the exact existing Compose files, in the same order as the server launch.
+# Remove docker-compose-main.yml here if this deployment does not use it.
+[backup]
+compose_files = ["deploy/docker-compose.yml", "deploy/docker-compose-main.yml"]
+destination = "/var/backups/telemax"
+databases = ["telemax_identity", "telemax_communication", "telemax_file_orchestrator"]
+postgres_service = "db"
+# Capture these containers' writable layers in addition to ALL local mounts.
+# This includes ephemeral JetStream/filer data even without dedicated volumes.
+stateful_services = ["nats", "seaweedfs"]
+extra_config_files = []
+minimum_free_bytes = 1073741824
+command_timeout_seconds = 1800
+stop_timeout_seconds = 30
+start_timeout_seconds = 120
+
+[update]
+repository = "Skuyno/Telemax"
+nginx_service = "nginx"
+infrastructure = ["db", "redis", "nats", "seaweedfs"]
+minimum_free_bytes = 2147483648
+
+[update.probes.api-gateway]
+tool = "python"
+port = 8000
+path = "/docs"
+
+[update.probes.ws-gateway]
+tool = "wget"
+port = 4333
+path = "/health"
+
+[update.probes.web]
+tool = "node"
+port = 3000
+path = "/"

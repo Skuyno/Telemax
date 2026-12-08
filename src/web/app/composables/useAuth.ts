@@ -3,6 +3,7 @@ import type { TokenResponse, UserResponse } from '~/types/auth'
 export function useAuth() {
   const api = useApi()
   const auth = useAuthStore()
+  const push = usePushNotifications()
 
   function applyUser(me: UserResponse) {
     auth.setUser({
@@ -75,7 +76,8 @@ export function useAuth() {
     await login(username, password)
   }
 
-  function logout() {
+  async function logout() {
+    await push.disconnect(auth.user?.id)
     auth.logout()
     useSettingsStore().reset()
   }
